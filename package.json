@@ -10,7 +10,7 @@
   "scripts": {
     "start": "electron .",
     "test": "npm run test:unit && npm run test:e2e",
-    "test:unit": "node --test tests/unit/",
+    "test:unit": "node --test \"tests/unit/**/*.test.js\"",
     "test:e2e": "node tests/e2e.js",
     "dist": "electron-builder --publish never",
     "dist:win": "electron-builder --win --publish never"
