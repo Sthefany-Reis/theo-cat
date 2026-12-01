@@ -42,6 +42,7 @@ class Cat {
     this.particles = [];
     this.scale = 0.58;
     this.chaseEnabled = true;
+    this.quiet = false; // true during a focus session
     this.x = 0; this.y = 0; this.vx = 0; this.vy = 0; this.targetVx = 0; this.targetX = 0;
     this.jumpVx = 0; this.jumpH = 0; this.facing = 1; this.hitEdge = false; this.energy = 75;
     this.state = 'Idle'; this.stateT = 0; this.stateDur = 0;
@@ -129,7 +130,7 @@ class Cat {
       this.goTo('Petted');
 
     // noticing a fast-moving cursor nearby -> chase it
-    if (this.chaseEnabled && now >= this.chaseCooldown && this.energy > 15 && !this.mouseDown &&
+    if (this.chaseEnabled && !this.quiet && now >= this.chaseCooldown && this.energy > 15 && !this.mouseDown &&
         (s === 'Idle' || s === 'Walk' || s === 'Sitting' || (s === 'Play' && !this.chasePaw)) &&
         this.cursorSpeed > 900 && dist(cursor, { x: this.x, y: this.y - 80 * this.scale }) < 700) {
       if (Math.random() < 0.6) this.startChase(now); else this.chaseCooldown = now + 4;
@@ -270,6 +271,8 @@ class Cat {
       5 * e,                                           // 6 hop
       cursorNearby ? 12 * e : 0,                       // 7 hunt the cursor
     ];
+    // During a focus session Tabby keeps you company quietly: no zoomies, games or hunting.
+    if (this.quiet) { w[1] = 0; w[3] = 0; w[6] = 0; w[7] = 0; w[0] = 10; w[2] = 30; w[4] += 20; }
     switch (weightedPick(w)) {
       case 0: this.startWander(false); break;
       case 1: this.startWander(true); break;
@@ -512,6 +515,20 @@ class Cat {
     this.goTo('Airborne');
   }
   nap() { if (this.state !== 'Sleeping' && this.state !== 'LieDown') { this.chaseUntil = 0; this.goTo('LieDown'); } }
+
+  // A reminder came due: perk up (wake if asleep) and show a "!".
+  alert() {
+    this.spawnBang();
+    if (this.state === 'Sleeping' || this.state === 'LieDown') { this.energy = Math.max(this.energy, 60); this.goTo('WakeUp'); }
+    else if (['Walk', 'Run', 'Chase'].includes(this.state)) { this.chaseUntil = 0; this.goTo('Idle', 3); }
+  }
+
+  // Focus session over: a good stretch, if the cat isn't busy in the air or being carried.
+  stretchNow() {
+    if (['Airborne', 'Dragged', 'Crouch', 'Land'].includes(this.state)) return;
+    this.chaseUntil = 0;
+    this.goTo(this.state === 'Sleeping' ? 'WakeUp' : 'Stretch');
+  }
   play() {
     this.energy = Math.max(this.energy, 60);
     if (this.state === 'Sleeping') this.goTo('WakeUp'); else this.startChase(this.now);
