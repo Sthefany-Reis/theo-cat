@@ -1,11 +1,11 @@
 {
-  "name": "tabby-pet",
-  "productName": "Tabby",
+  "name": "theo-cat",
+  "productName": "Theo",
   "version": "2.2.0",
   "description": "A little cat that lives on your desktop.",
   "main": "src/main.js",
   "private": true,
-  "author": "Tabby",
+  "author": "Theo",
   "license": "UNLICENSED",
   "scripts": {
     "start": "electron .",
@@ -17,7 +17,7 @@
   },
   "build": {
     "appId": "app.tabbypet.desktop",
-    "productName": "Tabby",
+    "productName": "Theo",
     "files": [
       "src/**/*",
       "sprites/**/*",
@@ -27,7 +27,7 @@
       "buildResources": "build",
       "output": "dist"
     },
-    "artifactName": "Tabby-${version}-${os}-${arch}.${ext}",
+    "artifactName": "Theo-${version}-${os}-${arch}.${ext}",
     "win": {
       "icon": "build/icon.png",
       "target": [
@@ -48,10 +48,10 @@
     "nsis": {
       "oneClick": true,
       "perMachine": false,
-      "artifactName": "Tabby-${version}-Setup.${ext}"
+      "artifactName": "Theo-${version}-Setup.${ext}"
     },
     "portable": {
-      "artifactName": "Tabby-${version}-Portable.${ext}"
+      "artifactName": "Theo-${version}-Portable.${ext}"
     }
   },
   "devDependencies": {

@@ -23,14 +23,14 @@ function resize() {
 addEventListener('resize', resize);
 resize();
 
-tabby.onOrigin(a => {
+theoOverlay.onOrigin(a => {
   origin = { x: a.x, y: a.y };
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   lastBox = null;
   schedule();
 });
 
-tabby.onSheet(async s => {
+theoOverlay.onSheet(async s => {
   const img = new Image();
   img.src = s.dataUrl;
   await img.decode();
@@ -39,7 +39,7 @@ tabby.onSheet(async s => {
   schedule();
 });
 
-tabby.onState(st => { state = st; schedule(); });
+theoOverlay.onState(st => { state = st; schedule(); });
 
 function schedule() {
   if (!raf) raf = requestAnimationFrame(() => { raf = 0; draw(); });
@@ -88,10 +88,42 @@ function drawFrame(p, row, col, flip, x, y, w, h, alpha) {
   ctx.globalAlpha = 1;
 }
 
+// Theo's toy: a ball of yarn, drawn so it visibly rolls (the wrap lines turn with it).
+let lastToyBox = null;
+function drawToy(t, d) {
+  const cx = (t.x - origin.x) * d, cy = (t.y - origin.y) * d, r = t.r * d;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.globalAlpha = 1;
+  // soft shadow on the taskbar edge
+  ctx.fillStyle = 'rgba(0,0,0,0.18)';
+  ctx.beginPath(); ctx.ellipse(0, r * 0.98, r * 0.85, r * 0.18, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.rotate(t.angle);
+  const g = ctx.createRadialGradient(-r * 0.35, -r * 0.35, r * 0.1, 0, 0, r);
+  g.addColorStop(0, '#ff9db5'); g.addColorStop(1, '#d9466f');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = 'rgba(120,20,50,0.55)';
+  ctx.lineWidth = Math.max(1, r * 0.09);
+  ctx.save();
+  ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.clip();
+  for (let i = -2; i <= 2; i++) { ctx.beginPath(); ctx.ellipse(i * r * 0.32, 0, r * 0.22, r * 1.05, 0.5, 0, Math.PI * 2); ctx.stroke(); }
+  ctx.beginPath(); ctx.ellipse(0, 0, r * 1.05, r * 0.35, -0.9, 0, Math.PI * 2); ctx.stroke();
+  ctx.restore();
+  // a loose end of yarn
+  ctx.beginPath(); ctx.moveTo(r * 0.7, r * 0.7);
+  ctx.quadraticCurveTo(r * 1.4, r * 1.1, r * 1.8, r * 0.6); ctx.stroke();
+  ctx.restore();
+  const m = r * 2.2 + 6;
+  lastToyBox = { x: cx - m, y: cy - m, w: 2 * m, h: 2 * m };
+}
+
 function draw() {
   const d = window.devicePixelRatio || 1;
   if (lastBox) ctx.clearRect(lastBox.x, lastBox.y, lastBox.w, lastBox.h);
-  lastBox = null;
+  if (lastToyBox) ctx.clearRect(lastToyBox.x, lastToyBox.y, lastToyBox.w, lastToyBox.h);
+  lastBox = null; lastToyBox = null;
+  if (state && state.toy) drawToy(state.toy, d);
   if (!state || !sheet) return;
 
   const ps = state.scale * d;          // canvas px per sprite px
@@ -132,8 +164,8 @@ function draw() {
   lastBox = { x: left - m, y: top - m, w: w + 2 * m, h: Math.round((fh + state.head) * ps) + 2 * m };
 }
 
-// Clicks only reach this page while the cursor is over the cat (the window is click-through otherwise).
-addEventListener('mousedown', e => { if (e.button === 0) tabby.mouse('down'); });
-addEventListener('mouseup', e => { if (e.button === 0) tabby.mouse('up'); });
-addEventListener('contextmenu', e => { e.preventDefault(); tabby.mouse('menu'); });
+// Clicks only reach this page while the cursor is over the cat or his toy (click-through otherwise).
+addEventListener('mousedown', e => { if (e.button === 0) theoOverlay.mouse('down'); });
+addEventListener('mouseup', e => { if (e.button === 0) theoOverlay.mouse('up'); });
+addEventListener('contextmenu', e => { e.preventDefault(); theoOverlay.mouse('menu'); });
 addEventListener('dragstart', e => e.preventDefault());

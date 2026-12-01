@@ -1,6 +1,6 @@
 'use strict';
 // Theo - a little cat that lives on your Windows desktop, with Spotify controls and
-// "Ask Theo", which hands your questions to Claude on claude.ai (your own free or paid account).
+// "Ask Theo", which hands your questions to Claude or ChatGPT (your own free or paid account).
 //
 // Architecture: one transparent, always-on-top, click-through overlay window per monitor, covering
 // that monitor's work area (everything except the taskbar). The cat's brain runs
@@ -14,26 +14,35 @@ const path = require('path');
 const fs = require('fs');
 const { findSheets, loadSheet, sheetForRenderer, faceIcon, coatName } = require('./sprites');
 const { Cat } = require('./cat');
+const { Toy } = require('./toy');
 const { createMedia } = require('./media');
-const { claudeLink, remember, isClaudePage, CLAUDE_NEW } = require('./handoff');
+const { migrateUserData, COAT_RENAMES } = require('./migrate');
+const { ASSISTANTS, assistantId, askLink, remember, isAssistantPage, signInPage } = require('./handoff');
 
 const SIZES = { Small: 0.42, Medium: 0.58, Large: 0.8 };
-const TEST = process.env.TABBY_TEST === '1';
+const TEST = process.env.THEO_TEST === '1';
 
-// Tests use their own data folder, a pretend Spotify and a local stand-in page for claude.ai.
-if (TEST && process.env.TABBY_USER_DATA) app.setPath('userData', process.env.TABBY_USER_DATA);
-const CLAUDE_BASE = (TEST && process.env.TABBY_CLAUDE_URL) || CLAUDE_NEW;
-const TEST_HOSTS = CLAUDE_BASE === CLAUDE_NEW ? [] : [new URL(CLAUDE_BASE).host];
-// Theo's Claude window keeps its own sign-in here, apart from Theo's other windows.
-const CLAUDE_PARTITION = 'persist:claude';
+// Tests use their own data folder, a pretend Spotify and local stand-in pages for claude.ai and chatgpt.com.
+if (TEST && process.env.THEO_USER_DATA) app.setPath('userData', process.env.THEO_USER_DATA);
+// The app was called "Tabby": bring its settings, coats and Claude sign-in over on the first start.
+if (!TEST) migrateUserData(path.join(app.getPath('appData'), 'Tabby'), app.getPath('userData'));
+const BASES = {
+  claude: (TEST && process.env.THEO_CLAUDE_URL) || ASSISTANTS.claude.newChat,
+  chatgpt: (TEST && process.env.THEO_CHATGPT_URL) || ASSISTANTS.chatgpt.newChat,
+};
+const TEST_HOSTS = TEST ? Object.values(BASES).filter(b => /^http:\/\/127\.0\.0\.1/.test(b)).map(b => new URL(b).host) : [];
+// Each assistant's window in Theo keeps its own sign-in here, apart from Theo's other windows.
+const PARTITIONS = { claude: 'persist:claude', chatgpt: 'persist:chatgpt' };
 
 let settings, settingsPath, userCoatsDir, bundledCoatsDir;
 let sheet = null;
 let cat = null;
+let toy = null;
 let tray = null;
 let hidden = false;
 let media = null;
-let chatWin = null, musicWin = null, claudeWin = null;
+let chatWin = null, musicWin = null;
+const aiWins = { claude: null, chatgpt: null }; // Theo's Claude / ChatGPT windows
 let chatBounds = null;   // where the user left the chat window (this session)
 let chatDraft = '';      // unsent question, kept if the window is closed and reopened
 let recent = [], recentPath = null; // recent questions, newest first (this computer only)
@@ -64,11 +73,16 @@ process.on('uncaughtException', e => logError('main', e));
 process.on('unhandledRejection', e => logError('main', e));
 
 // ---------------------------------------------------------------- settings
-// Unknown keys (e.g. from Tabby 1.1) are kept as they are, so older data is never lost.
+// Unknown keys (e.g. from older versions, when the app was "Tabby") are kept as they are, so older
+// data is never lost.
 function loadSettings() {
-  const defaults = { size: 'Medium', coat: '', chase: true, askIn: 'theo' }; // askIn: 'theo' | 'browser'
-  try { return Object.assign(defaults, JSON.parse(fs.readFileSync(settingsPath, 'utf8'))); }
-  catch (e) { return defaults; }
+  // assistant: 'claude' | 'chatgpt' · askIn: 'theo' | 'browser' · restSide: 'right' | 'left' | 'off' (where he rests when not in use)
+  const defaults = { size: 'Medium', coat: '', chase: true, askIn: 'theo', assistant: 'claude', toy: true, restSide: 'right' };
+  let s;
+  try { s = Object.assign(defaults, JSON.parse(fs.readFileSync(settingsPath, 'utf8'))); }
+  catch (e) { s = defaults; }
+  if (COAT_RENAMES[s.coat]) s.coat = COAT_RENAMES[s.coat];   // the built-in coats were renamed too
+  return s;
 }
 function saveSettings() {
   try { fs.mkdirSync(path.dirname(settingsPath), { recursive: true }); fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2)); }
@@ -159,7 +173,8 @@ function syncOverlays() {
       if (o.ready) o.win.webContents.send('origin', a);
     }
   }
-  if (cat) cat.setScreens(displays.map(d => d.workArea));
+  if (cat) { cat.setScreens(displays.map(d => d.workArea)); cat.restArea = screen.getPrimaryDisplay().workArea; }
+  if (toy) toy.setScreens(displays.map(d => d.workArea));
 }
 
 function setHidden(h) {
@@ -180,7 +195,9 @@ function tick() {
   lastTick = t;
   if (dt > 0) {
     try {
-      cat.update(dt, t / 1000, screen.getCursorScreenPoint());
+      const cursor = screen.getCursorScreenPoint();
+      cat.update(dt, t / 1000, cursor);
+      toy.update(dt, cursor);
       if (!hidden) { updateClickThrough(); broadcast(); }
     } catch (e) { logError('tick', e); } // never let one bad frame stop the cat
   }
@@ -191,7 +208,8 @@ function tick() {
 
 function updateClickThrough() {
   const r = cat.catRect(), c = cat.cursor;
-  const over = cat.mouseDown || (c.x >= r.x && c.x < r.x + r.w && c.y >= r.y && c.y < r.y + r.h);
+  const over = cat.mouseDown || toy.held || (c.x >= r.x && c.x < r.x + r.w && c.y >= r.y && c.y < r.y + r.h) ||
+    (toy.enabled && toy.contains(c));
   for (const o of overlays.values()) {
     if (o.win.isDestroyed()) continue;
     const ignore = !over;
@@ -205,7 +223,13 @@ function broadcast() {
   const json = JSON.stringify(st);
   if (json === lastJson) return; // nothing visible changed
   lastJson = json;
-  const m = 60, b = st.box;
+  const m = 60;
+  let b = st.box;
+  if (st.toy) { // the toy can be away from Theo, even on another monitor: draw wherever either is
+    const t = toy.rect();
+    const x = Math.min(b.x, t.x), y = Math.min(b.y, t.y);
+    b = { x, y, w: Math.max(b.x + b.w, t.x + t.w) - x, h: Math.max(b.y + b.h, t.y + t.h) - y };
+  }
   for (const o of overlays.values()) {
     if (!o.ready || o.win.isDestroyed()) continue;
     const a = o.area;
@@ -242,7 +266,7 @@ function guard(win, name) {
 
 function openChat() {
   if (chatWin && !chatWin.isDestroyed()) { chatWin.show(); chatWin.focus(); return chatWin; }
-  const bounds = chatBounds || besideCat(420, 620);
+  const bounds = chatBounds || besideCat(420, 650);
   chatWin = new BrowserWindow(Object.assign({}, bounds, {
     minWidth: 320, minHeight: 340, frame: false, resizable: true, show: false,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#111827' : '#f7f9fc', // matches the chat's blue theme
@@ -257,45 +281,89 @@ function openChat() {
   return chatWin;
 }
 
-// Claude (claude.ai) inside Theo: the real website in its own window, signed in with the user's
-// own Claude account. It gets no access to Theo (no preload, sandboxed), and only Claude's own
-// pages load here; any other link opens in the normal browser.
-function openClaude(url) {
-  if (claudeWin && !claudeWin.isDestroyed()) {
-    claudeWin.loadURL(url).catch(e => logError('claude', e));
-    if (claudeWin.isMinimized()) claudeWin.restore();
-    claudeWin.show(); claudeWin.focus();
-    return claudeWin;
+// An assistant's website (Claude on claude.ai, ChatGPT on chatgpt.com) inside Theo: the real site
+// in its own window, signed in with the user's own account. It gets no access to Theo (no
+// preload, sandboxed), each assistant keeps its own sign-in, and only that assistant's pages (and
+// Apple/Microsoft sign-in) load there; any other link opens in the normal browser.
+function openAssistant(id, url) {
+  const A = ASSISTANTS[id];
+  let win = aiWins[id];
+  if (win && !win.isDestroyed()) {
+    win.loadURL(url).catch(e => logError(id, e));
+    if (win.isMinimized()) win.restore();
+    win.show(); win.focus();
+    return win;
   }
-  const ses = session.fromPartition(CLAUDE_PARTITION);
-  // Copy buttons in Claude may write to the clipboard; nothing else (camera, mic, location…).
+  const ses = session.fromPartition(PARTITIONS[id]);
+  // Copy buttons on the site may write to the clipboard; nothing else (camera, mic, location…).
   ses.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === 'clipboard-sanitized-write'));
   ses.setPermissionCheckHandler((_wc, perm) => perm === 'clipboard-sanitized-write');
-  claudeWin = new BrowserWindow(Object.assign({}, besideCat(920, 780), {
-    minWidth: 420, minHeight: 420, title: 'Claude (in Theo)', autoHideMenuBar: true,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#262624' : '#faf9f5',
-    webPreferences: { partition: CLAUDE_PARTITION, contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: true },
+  win = aiWins[id] = new BrowserWindow(Object.assign({}, besideCat(920, 780), {
+    minWidth: 420, minHeight: 420, title: `${A.name} (in Theo)`, autoHideMenuBar: true,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#212121' : '#fafafa',
+    webPreferences: { partition: PARTITIONS[id], contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: true },
   }));
-  claudeWin.setMenuBarVisibility(false);
-  const wc = claudeWin.webContents;
+  win.setMenuBarVisibility(false);
+  const wc = win.webContents;
   const elsewhere = target => { if (/^https?:\/\//i.test(target)) openExternal(target).catch(e => logError('link', e)); };
+  // site: stays here · apple/microsoft: their sign-in, allowed here · google: explained · other: the browser
+  const kind = target => isAssistantPage(id, target, TEST_HOSTS) ? 'site' : (signInPage(target) || 'other');
+  const allowedHere = k => k === 'site' || k === 'apple' || k === 'microsoft';
   wc.setWindowOpenHandler(({ url: target }) => {
-    if (isClaudePage(target, TEST_HOSTS)) claudeWin.loadURL(target).catch(e => logError('claude', e));
+    const k = kind(target);
+    if (k === 'apple' || k === 'microsoft') return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, parent: win } };
+    if (k === 'site') win.loadURL(target).catch(e => logError(id, e));
+    else if (k === 'google') googleSignInHelp(id);
     else elsewhere(target);
     return { action: 'deny' };
   });
-  // Only the page itself is kept on Claude: frames inside it (e.g. the website's bot check) may load
+  // A sign-in pop-up may only show its own and the assistant's pages.
+  wc.on('did-create-window', child => {
+    const keep = (e, target) => { if (e.isMainFrame !== false && !allowedHere(kind(target))) { e.preventDefault(); elsewhere(target); } };
+    child.webContents.on('will-navigate', keep);
+    child.webContents.on('will-redirect', keep);
+    child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  });
+  // Only the page itself is checked: frames inside it (e.g. the website's bot check) may load
   // from other addresses as the site needs.
-  const stayOnClaude = (e, target) => {
-    if (e.isMainFrame === false || isClaudePage(target, TEST_HOSTS)) return;
-    e.preventDefault(); elsewhere(target);
+  const stayOnSite = (e, target) => {
+    if (e.isMainFrame === false) return;
+    const k = kind(target);
+    if (allowedHere(k)) return;
+    e.preventDefault();
+    if (k === 'google') googleSignInHelp(id); else elsewhere(target);
   };
-  wc.on('will-navigate', stayOnClaude);
-  wc.on('will-redirect', stayOnClaude);
-  claudeWin.on('closed', () => { claudeWin = null; });
-  claudeWin.loadURL(url).catch(e => logError('claude', e));
-  return claudeWin;
+  wc.on('will-navigate', stayOnSite);
+  wc.on('will-redirect', stayOnSite);
+  win.on('closed', () => { aiWins[id] = null; });
+  win.loadURL(url).catch(e => logError(id, e));
+  return win;
 }
+
+// Google doesn't allow its sign-in inside other apps' windows, so explain the two ways that work.
+let googleHelpOpen = false;
+async function googleSignInHelp(id) {
+  if (googleHelpOpen) return;                    // a click can trigger this twice (pop-up + page)
+  googleHelpOpen = true;
+  const A = ASSISTANTS[id], win = aiWins[id];
+  try {
+    const opts = {
+      type: 'info', title: 'Signing in with Google',
+      message: 'Google doesn’t allow signing in inside apps like Theo.',
+      detail: `Use “Continue with email” here with the same Gmail address: it signs in to the same ${A.name} account. `
+        + `Or open ${A.name} in your browser instead, where Google sign-in works.`,
+      buttons: ['Use email instead', `Open ${A.name} in my browser`], defaultId: 0, cancelId: 0, noLink: true,
+    };
+    const choice = TEST ? (googleHelpShown.push(opts.message), testAnswers.google || 0)
+      : (await dialog.showMessageBox(win && !win.isDestroyed() ? win : undefined, opts)).response;
+    if (choice === 1) {
+      settings.askIn = 'browser'; saveSettings();   // from now on, questions open in the browser
+      await openExternal(BASES[id]).catch(e => logError('link', e));
+      if (win && !win.isDestroyed()) win.close();
+    }
+  } finally { googleHelpOpen = false; }
+}
+const googleHelpShown = [], testAnswers = {};   // test mode: what was shown, and which button to press
 
 function saveRecent() {
   try { fs.writeFileSync(recentPath, JSON.stringify(recent, null, 1)); } catch (e) { logError('recent', e); }
@@ -319,48 +387,76 @@ function openMusic() {
 
 const handlers = {
   // ---- Ask Theo
-  'chat:init': () => ({ draft: chatDraft, recent, askIn: settings.askIn }),
+  'chat:init': () => ({ draft: chatDraft, recent, askIn: settings.askIn, assistant: assistantId(settings.assistant) }),
   'chat:draft': text => { chatDraft = String(text || '').slice(0, 100000); return true; },
-  // Opens the question in Claude (Theo's Claude window or the browser) and copies it, so it can
-  // be pasted if it isn't filled in.
+  // Opens the question in Claude or ChatGPT (in Theo's window or the browser) and copies it, so it
+  // can be pasted if it isn't filled in.
   'chat:ask': async text => {
-    const r = claudeLink(text, CLAUDE_BASE);
+    const id = assistantId(settings.assistant), A = ASSISTANTS[id];
+    const r = askLink(text, BASES[id]);
     if (!r.ok) return r;
+    cat.noteUse();
     clipboard.writeText(r.text);
     recent = remember(recent, r.text);
     saveRecent();
     const where = settings.askIn === 'browser' ? 'browser' : 'theo';
-    if (where === 'theo') openClaude(r.url);
+    if (where === 'theo') openAssistant(id, r.url);
     else {
       try { await openExternal(r.url); }
-      catch (e) { logError('ask', e); return { ok: false, recent, message: 'Couldn’t open your browser. Your question is copied: open claude.ai and press Ctrl+V.' }; }
+      catch (e) { logError('ask', e); return { ok: false, recent, message: `Couldn’t open your browser. Your question is copied: open ${A.name} and press Ctrl+V.` }; }
     }
     chatDraft = '';
     cat.setThinking(true);                      // a little "thinking it over" moment as he hands it off
     setTimeout(() => cat.setThinking(false), 3000);
-    return { ok: true, prefilled: r.prefilled, where, recent };
+    return { ok: true, prefilled: r.prefilled, where, assistant: A.name, recent };
   },
   'chat:where': where => { settings.askIn = where === 'browser' ? 'browser' : 'theo'; saveSettings(); return settings.askIn; },
+  'chat:assistant': id => { settings.assistant = assistantId(id); saveSettings(); return settings.assistant; },
   'chat:clear-recent': () => { recent = []; try { fs.rmSync(recentPath, { force: true }); } catch (e) { logError('recent', e); } return recent; },
-  // signs out of Claude in Theo's window (deletes that window's cookies and site data)
-  'claude:sign-out': async () => {
-    if (claudeWin && !claudeWin.isDestroyed()) claudeWin.close();
-    await session.fromPartition(CLAUDE_PARTITION).clearStorageData();
+  // signs out of Claude and ChatGPT in Theo's windows (deletes their cookies and site data)
+  'ai:sign-out': async () => {
+    for (const id of Object.keys(aiWins)) {
+      if (aiWins[id] && !aiWins[id].isDestroyed()) aiWins[id].close();
+      await session.fromPartition(PARTITIONS[id]).clearStorageData();
+    }
     return true;
   },
   // ---- Music (the Spotify app on this computer)
   'media:state': () => media.state(),
-  'media:control': action => media.control(action),
+  'media:control': action => { cat.noteUse(); return media.control(action); },
   'media:open': () => openSpotify(),
   // ---- shared
   'window:close': (_p, wc) => { const w = BrowserWindow.fromWebContents(wc); if (w) w.close(); return true; },
 };
 
+// The right-click menu on Theo. Windows only closes a menu when you click elsewhere if the window
+// that opened it is in front, and Theo's overlay normally never takes focus. So the overlay may take
+// focus just while the menu is open, then goes back to never taking it.
+let catMenu = null;
+const rectHas = (r, p) => p.x >= r.x && p.x < r.x + r.w && p.y >= r.y && p.y < r.y + r.h;
+function showCatMenu(win) {
+  if (!win || win.isDestroyed()) return;
+  cat.noteUse();
+  catMenu = buildMenu();
+  win.setFocusable(true);
+  win.focus();
+  catMenu.popup({
+    window: win,
+    callback: () => { catMenu = null; if (!win.isDestroyed()) { win.setFocusable(false); win.blur(); } },
+  });
+}
+
 function setupIpc() {
   ipcMain.on('mouse', (e, type) => {
-    if (type === 'down') cat.onMouseDown();
-    else if (type === 'up') cat.onMouseUp();
-    else if (type === 'menu') buildMenu().popup({ window: BrowserWindow.fromWebContents(e.sender) });
+    if (type === 'down') {
+      const c = screen.getCursorScreenPoint();
+      if (toy.enabled && toy.contains(c) && !rectHas(cat.catRect(), c)) { toy.grab(c); cat.noteUse(); }
+      else cat.onMouseDown();
+    } else if (type === 'up') {
+      if (toy.held) toy.release(screen.getCursorScreenPoint(), cat.cursorVx, cat.cursorVy);
+      else cat.onMouseUp();
+    }
+    else if (type === 'menu') showCatMenu(BrowserWindow.fromWebContents(e.sender));
   });
   ipcMain.handle('theo', async (e, channel, payload) => {
     const fn = handlers[channel];
@@ -402,7 +498,12 @@ function buildMenu() {
       { label: 'Open coats folder…', click: () => { fs.mkdirSync(userCoatsDir, { recursive: true }); shell.openPath(userCoatsDir); } },
     ] },
     { label: 'Size', submenu: Object.keys(SIZES).map(n => ({ label: n, type: 'radio', checked: settings.size === n,
-      click: () => { settings.size = n; cat.setScale(SIZES[n]); saveSettings(); } })) },
+      click: () => { settings.size = n; cat.setScale(SIZES[n]); toy.setScale(SIZES[n]); saveSettings(); } })) },
+    { label: '🧶 Toy', type: 'checkbox', checked: settings.toy,
+      click: (item) => { settings.toy = item.checked; setToy(item.checked); saveSettings(); } },
+    { label: 'Resting spot', submenu: [['right', 'Right side'], ['left', 'Left side'], ['off', 'Anywhere (no resting spot)']]
+      .map(([v, l]) => ({ label: l, type: 'radio', checked: settings.restSide === v,
+        click: () => { settings.restSide = v; cat.restSide = v; saveSettings(); } })) },
   );
   template.push(
     { label: 'Hide Theo', type: 'checkbox', checked: hidden, click: (item) => setHidden(item.checked) },
@@ -418,6 +519,13 @@ function buildMenu() {
   return Menu.buildFromTemplate(template);
 }
 
+// The toy appears next to Theo when switched on, and disappears when switched off.
+function setToy(on) {
+  toy.enabled = on;
+  if (on) toy.place(cat.x + (cat.x > (cat.minX + cat.maxX) / 2 ? -1 : 1) * 140 * cat.scale);
+  else if (cat.state === 'ToyChase') cat.goTo('Idle', 2);
+}
+
 function refreshMenu() { if (tray) tray.setContextMenu(buildMenu()); }
 
 // Test helper: click a menu item by its label path (prefix match), e.g. ['Size', 'Large'].
@@ -429,6 +537,7 @@ function clickMenu(labels) {
     if (!item) throw new Error('No menu item ' + label);
     items = item.submenu ? item.submenu.items : [];
   }
+  cat.noteUse();
   item.click(); // MenuItem.click flips checkboxes/radios first, exactly like a real click
   return item.label;
 }
@@ -453,13 +562,19 @@ async function start() {
   cat.chaseEnabled = settings.chase;
   cat.setSheet(sheet);
   cat.setScale(SIZES[settings.size] || SIZES.Medium);
+  cat.restSide = ['left', 'right', 'off'].includes(settings.restSide) ? settings.restSide : 'right';
+  toy = new Toy();
+  toy.setScale(SIZES[settings.size] || SIZES.Medium);
+  cat.toy = toy;
   syncOverlays();
   cat.arrive(screen.getPrimaryDisplay().workArea);
+  cat.noteUse(performance.now() / 1000);
+  setToy(settings.toy !== false);
 
   for (const ev of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(ev, syncOverlays);
 
   // Spotify (no login)
-  media = createMedia({ dir: path.join(app.getPath('userData'), 'bridge'), log: logError, fake: TEST && process.env.TABBY_MEDIA_MOCK === '1' });
+  media = createMedia({ dir: path.join(app.getPath('userData'), 'bridge'), log: logError, fake: TEST && process.env.THEO_MEDIA_MOCK === '1' });
   // Theo 2.0 could store an encrypted API key; Ask Theo no longer uses one, so don't keep it.
   try { fs.rmSync(path.join(app.getPath('userData'), 'ai-key.bin'), { force: true }); } catch (e) { logError('old key', e); }
   recentPath = path.join(app.getPath('userData'), 'ask-recent.json');
@@ -470,6 +585,7 @@ async function start() {
   tray.setToolTip('Theo the cat');
   refreshMenu();
   tray.on('double-click', () => cat.callHere(screen.getCursorScreenPoint()));
+  tray.on('right-click', () => cat.noteUse());
 
   lastTick = performance.now();
   tick();
@@ -479,9 +595,11 @@ async function start() {
       cat, media, opened, clickMenu, handlers,
       menuLabels: () => buildMenu().items.map(i => i.label), // separators appear as ''
       settings: () => settings, hidden: () => hidden,
-      chatWin: () => chatWin, musicWin: () => musicWin, claudeWin: () => claudeWin,
-      recent: () => recent,
+      chatWin: () => chatWin, musicWin: () => musicWin, claudeWin: () => aiWins.claude, aiWin: id => aiWins[id],
+      recent: () => recent, googleHelpShown, testAnswers,
       overlaysVisible: () => [...overlays.values()].some(o => !o.win.isDestroyed() && o.win.isVisible()),
+      toy, catMenuOpen: () => !!catMenu, closeCatMenu: () => { if (catMenu) catMenu.closePopup(); },
+      overlaysFocusable: () => [...overlays.values()].some(o => !o.win.isDestroyed() && o.win.isFocusable()),
     };
   }
 }

@@ -56,6 +56,10 @@ class Cat {
     this.hovering = false; this.hoverT = 0; this.clickTimes = [];
     this.areas = []; this.minX = 0; this.maxX = 1000; this.virtualTop = 0;
     this.now = 0;
+    // the toy (set by main.js) and how keen he is on it right now
+    this.toy = null; this.toyBats = 0; this.toyCooldown = 0;
+    // resting spot: after restAfter seconds without being used, he settles on one side of the main screen
+    this.restSide = 'right'; this.restAfter = 120; this.restArea = null; this.lastUse = 0;
   }
 
   // ------------------------------------------------------------ setup
@@ -99,7 +103,8 @@ class Cat {
 
   isBusy() { // moving or animating fast -> main loop runs at ~60 fps, else ~25 fps
     return Math.abs(this.vx) > 1 || this.fade < 1 || this.mouseDown ||
-      ['Airborne', 'Dragged', 'Chase', 'Crouch', 'Land'].includes(this.state);
+      ['Airborne', 'Dragged', 'Chase', 'Crouch', 'Land', 'ToyChase'].includes(this.state) ||
+      (this.toy && this.toy.enabled && (this.toy.held || this.toy.speed > 1));
   }
 
   readInput(dt, now, cursor) {
@@ -131,10 +136,20 @@ class Cat {
       this.goTo('Petted');
 
     // noticing a fast-moving cursor nearby -> chase it
-    if (this.chaseEnabled && !this.thinking && now >= this.chaseCooldown && this.energy > 15 && !this.mouseDown &&
+    if (this.chaseEnabled && !this.thinking && !this.isResting(now) && now >= this.chaseCooldown && this.energy > 15 && !this.mouseDown &&
         (s === 'Idle' || s === 'Walk' || s === 'Sitting' || (s === 'Play' && !this.chasePaw)) &&
         this.cursorSpeed > 900 && dist(cursor, { x: this.x, y: this.y - 80 * this.scale }) < 700) {
       if (Math.random() < 0.6) this.startChase(now); else this.chaseCooldown = now + 4;
+    }
+
+    // a rolling or thrown toy is hard to resist (unless he's tired, busy or resting)
+    const toy = this.toy;
+    if (toy && toy.enabled && !toy.held && toy.speed > 260 * this.scale && now >= this.toyCooldown &&
+        !this.thinking && this.energy > 20 && !this.isResting(now) &&
+        (s === 'Idle' || s === 'Walk' || s === 'Sitting' || (s === 'Play' && !this.chasePaw))) {
+      this.toyBats = 1 + Math.floor(Math.random() * 3);
+      this.toyCooldown = now + 3;
+      this.goTo('ToyChase');
     }
   }
 
@@ -190,7 +205,13 @@ class Cat {
           if (Math.abs(dx) > 12 * sc) this.face(dx > 0 ? 1 : -1);
           if (now < this.chaseUntil && (Math.abs(dx) > 110 * sc || above > 300 * sc)) { this.chasePaw = false; this.goTo('Chase'); break; }
           if (now - this.lastCursorMove > 2.5 || now >= this.chaseUntil) { this.chasePaw = false; this.stateT = 0; this.stateDur = rand(1.5, 3); }
-        } else if (this.stateT > this.stateDur) this.goTo('Sitting', rand(2, 6));
+        } else if (this.stateT > this.stateDur) {
+          if (this.toyBats > 0) this.goTo('ToyChase'); else this.goTo('Sitting', rand(2, 6));
+        }
+        break;
+
+      case 'ToyChase':
+        this.thinkToy(now);
         break;
 
       case 'LieDown':
@@ -239,6 +260,7 @@ class Cat {
 
       case 'Petted':
         this.targetVx = 0;
+        this.lastUse = now;                            // being petted counts as being used
         this.heartTimer -= dt;
         if (this.heartTimer <= 0) { this.heartTimer = 0.55; this.spawnHeart(); }
         if (now - this.lastCursorMove > 3) { // a parked cursor isn't petting
@@ -259,9 +281,11 @@ class Cat {
   }
 
   // What does the cat feel like doing next? Called whenever an idle moment runs out.
-  // This is the cat's "personality" - tweak the weights to make Tabby lazier, more playful, etc.
+  // This is the cat's "personality" - tweak the weights to make Theo lazier, more playful, etc.
   chooseNextActivity(now) {
+    if (this.isResting(now)) { this.restNext(); return; }
     const e = this.energy / 100, tired = 1 - e;
+    const toy = this.toy, toyNear = toy && toy.enabled && !toy.held && Math.abs(toy.x - this.x) < 1200;
     const cursorNearby = this.chaseEnabled && now >= this.chaseCooldown && now - this.lastCursorMove < 4 &&
       Math.abs(this.cursor.x - this.x) < 900;
     const w = [
@@ -273,6 +297,7 @@ class Cat {
       5,                                               // 5 stretch
       5 * e,                                           // 6 hop
       cursorNearby ? 12 * e : 0,                       // 7 hunt the cursor
+      toyNear ? 12 * e : 0,                            // 8 play with the toy
     ];
     switch (weightedPick(w)) {
       case 0: this.startWander(false); break;
@@ -282,8 +307,57 @@ class Cat {
       case 4: this.goTo('LieDown'); break;
       case 5: this.goTo('Stretch'); break;
       case 6: this.jumpVx = this.facing * rand(60, 200) * this.scale; this.jumpH = rand(70, 150) * this.scale; this.goTo('Crouch'); break;
+      case 8: this.toyBats = 2 + Math.floor(Math.random() * 3); this.goTo('ToyChase'); break;
       default: this.startChase(now); break;
     }
+  }
+
+  // ------------------------------------------------------------ the toy
+  // Walk or run up to the toy and bat it; after a little paw-play, go after it again a few times.
+  thinkToy(now) {
+    const toy = this.toy, sc = this.scale;
+    if (!toy || !toy.enabled || toy.held || this.thinking || this.stateT > 15 || this.energy < 5) {
+      this.toyBats = 0; this.goTo('Idle', rand(1, 3)); return;
+    }
+    const dx = toy.x - this.x, adx = Math.abs(dx), dir = dx > 0 ? 1 : -1;
+    const reach = 46 * sc + toy.r;
+    if (adx <= reach && toy.speed < 220 * sc && toy.y > this.y - 120 * sc) {
+      this.face(dir);
+      this.targetVx = 0;
+      toy.kick(dir * rand(260, 620) * sc, -rand(80, 380) * sc);   // bat it!
+      this.toyBats--;
+      this.toyCooldown = now + 2;
+      this.goTo('Play', rand(0.6, 1.4));
+      return;
+    }
+    this.face(dir);
+    this.targetVx = dir * (adx > 260 * sc ? RUN_SPEED : WALK_SPEED * 1.6) * sc;
+    this.animForSpeed();
+  }
+
+  // ------------------------------------------------------------ resting spot
+  noteUse(now = this.now) { this.lastUse = now; }
+  isResting(now = this.now) {
+    return this.restSide !== 'off' && !!this.restArea && now - this.lastUse > this.restAfter;
+  }
+  restX() {
+    const a = this.restArea, m = 70 * this.scale;
+    const x = this.restSide === 'left' ? a.x + m : a.x + a.width - m;
+    return Math.max(this.minX, Math.min(this.maxX, x));
+  }
+  // Not in use: go to the resting spot, then mostly nap or sit there (facing into the screen).
+  restNext() {
+    const rx = this.restX(), sc = this.scale;
+    if (Math.abs(rx - this.x) > 24 * sc) {
+      this.targetX = rx;
+      this.goTo(Math.abs(rx - this.x) > 700 * sc ? 'Run' : 'Walk');
+      return;
+    }
+    this.face(this.restSide === 'left' ? 1 : -1);
+    const r = Math.random();
+    if (r < 0.6) this.goTo('LieDown');
+    else if (r < 0.92) this.goTo('SitDown');
+    else this.goTo('Stretch');
   }
 
   thinkChase(now) {
@@ -358,6 +432,7 @@ class Cat {
     switch (s) {
       case 'Idle': this.setAnim('idle'); break;
       case 'Walk': this.setAnim('walk'); break;
+      case 'ToyChase': this.chaseUntil = 0; this.animForSpeed(); break;
       case 'Run': this.setAnim('run'); break;
       case 'SitDown': this.setAnim('sit'); break;
       case 'Sitting': this.holdFrame('sit', 3); break;
@@ -467,6 +542,7 @@ class Cat {
 
   // ------------------------------------------------------------ mouse
   onMouseDown() {
+    this.noteUse();
     this.mouseDown = true;
     this.downAt = this.now;
     this.downPos = this.cursor;
@@ -509,13 +585,14 @@ class Cat {
 
   // ------------------------------------------------------------ menu commands
   callHere(c) {
+    this.noteUse();
     this.x = Math.max(this.minX, Math.min(this.maxX, c.x));
     this.y = Math.min(c.y, this.groundAt(this.x));
     this.vx = this.vy = 0;
     this.chaseUntil = 0;
     this.goTo('Airborne');
   }
-  nap() { if (this.state !== 'Sleeping' && this.state !== 'LieDown') { this.chaseUntil = 0; this.goTo('LieDown'); } }
+  nap() { this.noteUse(); if (this.state !== 'Sleeping' && this.state !== 'LieDown') { this.chaseUntil = 0; this.goTo('LieDown'); } }
 
   // Ask Theo is handing a question over: sit down and show little thought dots; afterwards carry on as normal.
   setThinking(on) {
@@ -539,6 +616,7 @@ class Cat {
     }
   }
   play() {
+    this.noteUse();
     this.energy = Math.max(this.energy, 60);
     if (this.state === 'Sleeping') this.goTo('WakeUp'); else this.startChase(this.now);
   }
@@ -567,6 +645,7 @@ class Cat {
       row: this.player.anim.row, col: this.player.index, flip: this.facing < 0,
       prev: this.fade < 1 ? this.prev : null,
       fade: this.fade,
+      toy: this.toy ? this.toy.renderState() : null,
       particles: this.particles.map(p => ({
         text: p.text, color: p.color, x: p.x, y: p.y, size: p.size, font: p.font,
         alpha: Math.max(0, Math.min(1, Math.min(p.age / 0.2, (p.life - p.age) / 0.5))),
@@ -595,7 +674,7 @@ class Cat {
   }
 
   updateEnergy(dt) {
-    const rates = { Walk: -0.35, Run: -1.5, Chase: -1.3, Play: -0.7, Crouch: -1, Airborne: -1,
+    const rates = { Walk: -0.35, Run: -1.5, Chase: -1.3, ToyChase: -1.1, Play: -0.7, Crouch: -1, Airborne: -1,
                     Sleeping: 2, LieDown: 0.5, Sitting: 0.25, Petted: 0.25 };
     const rate = rates[this.state] !== undefined ? rates[this.state] : 0.08;
     this.energy = Math.max(0, Math.min(100, this.energy + rate * dt));

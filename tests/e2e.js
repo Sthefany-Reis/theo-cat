@@ -4,9 +4,9 @@
 //
 //   npm run test:e2e            (screenshots go to tests/output/)
 //
-// Safety: TABBY_TEST=1 with its own temporary data folder; links are recorded, not opened;
-// Spotify is a pretend player (TABBY_MEDIA_MOCK=1); claude.ai is a local stand-in page
-// (TABBY_CLAUDE_URL). No real music, browser, website or AI service is touched.
+// Safety: THEO_TEST=1 with its own temporary data folder; links are recorded, not opened;
+// Spotify is a pretend player (THEO_MEDIA_MOCK=1); claude.ai is a local stand-in page
+// (THEO_CLAUDE_URL). No real music, browser, website or AI service is touched.
 
 const fs = require('fs');
 const http = require('http');
@@ -15,7 +15,7 @@ const path = require('path');
 const { _electron: electron } = require('playwright-core');
 
 const ROOT = path.join(__dirname, '..');
-const OUT = process.env.TABBY_SHOTS || path.join(__dirname, 'output');
+const OUT = process.env.THEO_SHOTS || path.join(__dirname, 'output');
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'theo-e2e-'));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -47,7 +47,7 @@ async function launch(extraEnv = {}) {
   const app = await electron.launch({
     args: [...extra, ROOT], cwd: ROOT, timeout: 30000,
     env: Object.assign({}, process.env, {
-      TABBY_TEST: '1', TABBY_USER_DATA: DATA, TABBY_MEDIA_MOCK: '1',
+      THEO_TEST: '1', THEO_USER_DATA: DATA, THEO_MEDIA_MOCK: '1',
     }, extraEnv),
   });
   live.add(app);
@@ -68,11 +68,21 @@ async function win(app, file, selector) {
 // ===================================================================================== flows
 async function petFlow() {
   console.log('\n1. The original cat: pet controls and menus (older data kept)');
-  // settings + data from Tabby 1.1 must survive untouched
-  fs.writeFileSync(path.join(DATA, 'settings.json'), JSON.stringify({ size: 'Medium', coat: '', chase: true, noteHotkey: 'CommandOrControl+Alt+N', spotifyClientId: 'keep-me' }));
+  // settings + data from older versions (when the app was "Tabby") must survive
+  fs.writeFileSync(path.join(DATA, 'settings.json'), JSON.stringify({ size: 'Medium', coat: 'Classic-Tabby.json', chase: true, noteHotkey: 'CommandOrControl+Alt+N', spotifyClientId: 'keep-me' }));
   fs.writeFileSync(path.join(DATA, 'data.json'), JSON.stringify({ version: 1, reminders: [{ id: 'r1', title: 'old reminder' }], deadlines: [], workspaces: [], notes: [] }));
   const app = await launch();
+  check((await main(app, () => global.__theo.settings().coat)) === 'Classic-Theo.json', 'a coat chosen in Tabby carries over to its new name (Classic Theo)');
   const labels = await main(app, () => global.__theo.menuLabels());
+  check(labels.includes('\u{1F431} Switch to Theo Clear') && !labels.some(l => /tabby/i.test(l)), 'the coats are called Classic Theo and Theo Clear, no "Tabby" anywhere');
+
+  // the right-click menu on Theo closes when you click elsewhere (his overlay takes focus only while it's open)
+  const overlay = await waitFor(() => app.windows().find(w => w.url().includes('renderer')), 8000, 'overlay page');
+  check(!(await main(app, () => global.__theo.overlaysFocusable())), 'Theo never takes focus normally');
+  await overlay.evaluate(() => window.theoOverlay.mouse('menu'));
+  await checkWait(() => main(app, () => global.__theo.catMenuOpen() && global.__theo.overlaysFocusable()), 'right-clicking Theo opens his menu, ready to close on an outside click');
+  await main(app, () => global.__theo.closeCatMenu());
+  await checkWait(async () => !(await main(app, () => global.__theo.catMenuOpen() || global.__theo.overlaysFocusable())), 'once the menu closes, Theo goes back to never taking focus');
   check(labels.indexOf('\u{1F4AC} Ask Theo…') === 2 && labels.indexOf('\u{1F3B5} Music…') === 3,
     'Ask Theo and Music are at the top of the right-click / tray menu');
   check(['Call Theo here', "Let's play!", 'Time for a nap', 'Chase my cursor', 'Coat', 'Size', 'Hide Theo', 'Say goodbye (quit)'].every(l => labels.includes(l)),
@@ -99,6 +109,34 @@ async function petFlow() {
   check(!(await main(app, () => global.__theo.overlaysVisible())), 'Hide Theo hides him');
   await menu(app, ['Hide Theo']);
   await checkWait(() => main(app, () => global.__theo.overlaysVisible()), '…and shows him again');
+
+  // the toy: a ball of yarn beside him, which can be switched off and on
+  check(labels.includes('\u{1F9F6} Toy') && labels.includes('Resting spot'), 'the menu has Toy and Resting spot');
+  const toyNow = await main(app, () => ({ on: global.__theo.toy.enabled, x: global.__theo.toy.x, catX: global.__theo.cat.x }));
+  check(toyNow.on && Math.abs(toyNow.x - toyNow.catX) < 400, 'his toy is on the taskbar near him');
+  await main(app, () => { global.__theo.toy.kick(600, -300); });
+  await checkWait(async () => (await main(app, () => global.__theo.toy.speed)) === 0 &&
+    (await main(app, () => global.__theo.toy.x)) !== toyNow.x, 'the toy rolls when batted and comes to rest');
+  const tb = await main(app, ({ screen }) => ({ x: global.__theo.toy.x, y: global.__theo.toy.y, r: global.__theo.toy.r, a: screen.getPrimaryDisplay().workArea }));
+  await overlay.screenshot({ path: path.join(OUT, '01-toy.png'), clip: { x: Math.max(0, tb.x - tb.a.x - 160), y: Math.max(0, tb.y - tb.a.y - 160), width: 320, height: 200 } }).catch(() => {});
+  await menu(app, ['Toy']);
+  check(!(await main(app, () => global.__theo.toy.enabled)) && (await main(app, () => global.__theo.cat.renderState().toy)) === null && (await main(app, () => global.__theo.settings().toy)) === false, 'Toy off: it disappears (and that is remembered)');
+  await menu(app, ['Toy']);
+  check(await main(app, () => global.__theo.toy.enabled && !!global.__theo.cat.renderState().toy), 'Toy on: it comes back');
+
+  // resting spot: when he isn't being used he goes to one side and rests there
+  check((await main(app, () => global.__theo.settings().restSide)) === 'right', 'he rests on the right side by default');
+  await menu(app, ['Resting spot', 'Left side']);
+  check((await main(app, () => global.__theo.cat.restSide)) === 'left' && (await main(app, () => global.__theo.settings().restSide)) === 'left', 'Resting spot → Left side');
+  await main(app, () => { const c = global.__theo.cat; c.restAfter = 0.5; c.lastUse = -1e6; c.goTo('Idle', 0); });
+  await checkWait(async () => {
+    const r = await main(app, () => { const c = global.__theo.cat; return { x: c.x, rx: c.restX(), s: c.state }; });
+    return Math.abs(r.x - r.rx) < 30 && ['LieDown', 'Sleeping', 'SitDown', 'Sitting', 'Stretch'].includes(r.s);
+  }, 'when not in use, he goes to the left side and rests there', 40000);
+  await menu(app, ['Call Theo here']);
+  check(!(await main(app, () => global.__theo.cat.isResting())), 'using him again (here: Call Theo here) ends the resting');
+  await main(app, () => { global.__theo.cat.restAfter = 120; });
+  await menu(app, ['Resting spot', 'Right side']);
 
   const settingsNow = JSON.parse(fs.readFileSync(path.join(DATA, 'settings.json'), 'utf8'));
   check(settingsNow.spotifyClientId === 'keep-me' && settingsNow.noteHotkey === 'CommandOrControl+Alt+N', 'settings from the older version are kept');
@@ -139,9 +177,11 @@ function startFakeClaude() {
       res.end(`<!doctype html><title>Fake Claude</title><textarea id="q">${q}</textarea><p id="path">${u.pathname}</p>
         <a id="away" href="https://example.com/docs">same-tab link</a>
         <a id="popup" href="https://example.com/popup" target="_blank">new-tab link</a>
-        <a id="chat" href="/chat/42">a chat</a>`);
+        <a id="chat" href="/chat/42">a chat</a>
+        <a id="google" href="https://accounts.google.com/o/oauth2/v2/auth?client_id=test">Continue with Google</a>
+        <a id="google-popup" href="https://accounts.google.com/o/oauth2/v2/auth?client_id=test" target="_blank">Google (pop-up)</a>`);
     });
-    srv.listen(0, '127.0.0.1', () => resolve({ srv, base: `http://127.0.0.1:${srv.address().port}/new` }));
+    srv.listen(0, '127.0.0.1', () => resolve({ srv, base: `http://127.0.0.1:${srv.address().port}/new`, gpt: `http://127.0.0.1:${srv.address().port}/gpt/` }));
   });
 }
 
@@ -150,13 +190,13 @@ async function chatFlow() {
   // an encrypted key left by Theo 2.0 is removed on start
   fs.writeFileSync(path.join(DATA, 'ai-key.bin'), 'old-encrypted-key');
   const fake = await startFakeClaude();
-  let app = await launch({ TABBY_CLAUDE_URL: fake.base });
+  let app = await launch({ THEO_CLAUDE_URL: fake.base, THEO_CHATGPT_URL: fake.gpt });
   check(!fs.existsSync(path.join(DATA, 'ai-key.bin')), 'an API key saved by an older version is deleted');
   await menu(app, ['Ask Theo']);
   let cp = await win(app, 'chat.html', '[data-t=input]');
   check((await cp.locator('input[type=password]').count()) === 0, 'no API key setup: the question box is ready straight away');
   check(/free account works/i.test(await cp.textContent('body')), 'says a free Claude account works');
-  check(/goes to Anthropic through your Claude account/.test(await cp.textContent('[data-t=privacy]')), 'explains where the question goes');
+  check(/goes to Anthropic through your own account/.test(await cp.textContent('[data-t=privacy]')), 'explains where the question goes');
   check(await cp.isDisabled('[data-t=ask]'), 'Ask is disabled until something is typed');
   check(await cp.isChecked('[data-t=where-theo]'), 'opens in Theo’s own Claude window by default');
   check(!(await cp.isVisible('[data-t=recent]')), 'no recent questions yet');
@@ -202,12 +242,51 @@ async function chatFlow() {
   await checkWait(async () => (await cw.inputValue('#q').catch(() => '')) === 'What is a reference?', 'the next question opens in the same Claude window');
   check(app.windows().filter(w => !w.isClosed() && w.url().includes('127.0.0.1')).length === 1, '…without opening another one');
 
+  // ChatGPT as the other choice: same idea, its own window and its own sign-in
+  check(await cp.isChecked('[data-t=use-claude]') && (await cp.textContent('[data-t=ask]')).includes('Ask in Claude'), 'Claude is the default assistant');
+  await cp.check('[data-t=use-chatgpt]');
+  await checkWait(async () => (await main(app, () => global.__theo.settings().assistant)) === 'chatgpt', 'choosing ChatGPT is remembered');
+  check((await cp.textContent('[data-t=ask]')).includes('Ask in ChatGPT') && (await cp.textContent('[data-t=privacy]')).includes('goes to OpenAI'), '…and the window says ChatGPT / OpenAI');
+  await cp.fill('[data-t=input]', 'Plan my week');
+  await cp.press('[data-t=input]', 'Enter');
+  const gw = await win(app, '/gpt/', '#q');
+  check(new URL(gw.url()).searchParams.get('q') === 'Plan my week' && (await gw.inputValue('#q')) === 'Plan my week', 'Theo’s ChatGPT window opens with the question filled in');
+  check(await main(app, () => {
+    const c = global.__theo.aiWin('claude'), g = global.__theo.aiWin('chatgpt');
+    const p = g.webContents.getLastWebPreferences();
+    return !!c && !!g && c !== g && c.webContents.session !== g.webContents.session && p.sandbox === true && !p.preload;
+  }), '…a separate, sandboxed window with its own sign-in (the Claude one stays open)');
+  await checkWait(async () => /Opened in Theo’s ChatGPT window/.test(await cp.textContent('[data-t=msg]')), 'Ask Theo says it opened in ChatGPT');
+  await gw.evaluate(() => document.getElementById('google').click());
+  await checkWait(async () => (await main(app, () => global.__theo.googleHelpShown.length)) >= 1, 'Google sign-in in ChatGPT is explained the same way');
+  await gw.evaluate(() => document.getElementById('away').click());
+  await checkWait(async () => (await main(app, () => global.__theo.opened.filter(u => u === 'https://example.com/docs').length)) >= 1, 'other links from ChatGPT open in the browser');
+  await cp.check('[data-t=use-claude]');
+  await checkWait(async () => (await main(app, () => global.__theo.settings().assistant)) === 'claude', 'switching back to Claude');
+  await main(app, () => { global.__theo.googleHelpShown.length = 0; global.__theo.opened.length = 0; });
+
   // recent questions
-  await checkWait(async () => (await cp.locator('[data-t=recent-item]').count()) === 2, 'recent questions are listed');
-  check((await cp.locator('[data-t=recent-item]').first().getAttribute('title')) === 'What is a reference?', '…newest first');
-  await cp.locator('[data-t=recent-item]').nth(1).click();
+  await checkWait(async () => (await cp.locator('[data-t=recent-item]').count()) === 3, 'recent questions are listed');
+  check((await cp.locator('[data-t=recent-item]').first().getAttribute('title')) === 'Plan my week', '…newest first');
+  await cp.locator('[data-t=recent-item]').nth(2).click();
   check((await cp.inputValue('[data-t=input]')) === q, 'clicking a recent question puts it back in the box');
   await shot(cp, '04-ask-recent');
+
+  // Google sign-in: explained instead of an error page; "Use email instead" keeps you here
+  const openedBefore = await main(app, () => global.__theo.opened.length);
+  await cw.evaluate(() => document.getElementById('google').click());
+  await checkWait(async () => (await main(app, () => global.__theo.googleHelpShown.length)) >= 1, 'Continue with Google explains that Google doesn’t allow sign-in inside apps');
+  check((await main(app, () => global.__theo.googleHelpShown[0])).includes('Google doesn’t allow signing in inside apps'), '…in plain words');
+  check(cw.url().includes('127.0.0.1') && (await main(app, () => global.__theo.opened.length)) === openedBefore, '…“Use email instead” keeps the Claude window open, nothing else opens');
+  // "Open Claude in my browser": switches to the browser and closes Theo's Claude window
+  await main(app, () => { global.__theo.testAnswers.google = 1; });
+  await cw.evaluate(() => document.getElementById('google-popup').click()).catch(() => {}); // the window closes
+  await checkWait(async () => (await main(app, () => global.__theo.settings().askIn)) === 'browser', '“Open Claude in my browser” switches Ask Theo to the browser');
+  check((await main(app, () => global.__theo.opened.at(-1))) === fake.base, '…opens Claude there');
+  await checkWait(async () => !(await main(app, () => !!global.__theo.claudeWin())), '…and closes Theo’s Claude window');
+  await cp.evaluate(() => dispatchEvent(new Event('focus')));
+  await checkWait(async () => cp.isChecked('[data-t=where-browser]'), 'the Ask Theo window shows the new choice');
+  await main(app, () => { global.__theo.testAnswers.google = 0; });
 
   // the browser option
   await cp.check('[data-t=where-browser]');
@@ -231,10 +310,11 @@ async function chatFlow() {
   // signing out of Claude in Theo clears that window's sign-in
   await main(app, async ({ session }) => {
     await session.fromPartition('persist:claude').cookies.set({ url: 'https://claude.ai', name: 'sessionKey', value: 'pretend' });
+    await session.fromPartition('persist:chatgpt').cookies.set({ url: 'https://chatgpt.com', name: 'session', value: 'pretend' });
   });
   await cp.click('[data-t=sign-out]');
-  await checkWait(async () => (await main(app, ({ session }) => session.fromPartition('persist:claude').cookies.get({}))).length === 0, 'Sign out of Claude in Theo clears its sign-in');
-  check(!(await main(app, () => !!global.__theo.claudeWin())), '…and closes the Claude window');
+  await checkWait(async () => (await main(app, async ({ session }) => (await session.fromPartition('persist:claude').cookies.get({})).length + (await session.fromPartition('persist:chatgpt').cookies.get({})).length)) === 0, 'Sign out clears the Claude and ChatGPT sign-ins in Theo');
+  check(!(await main(app, () => !!global.__theo.aiWin('claude') || !!global.__theo.aiWin('chatgpt'))), '…and closes both windows');
 
   // an unsent question is kept when the window is closed and reopened
   await cp.fill('[data-t=input]', 'half-typed thought');
@@ -247,10 +327,10 @@ async function chatFlow() {
   await app.close();
 
   // recent questions and the browser choice survive a restart; Clear empties the list
-  app = await launch({ TABBY_CLAUDE_URL: fake.base });
+  app = await launch({ THEO_CLAUDE_URL: fake.base, THEO_CHATGPT_URL: fake.gpt });
   await menu(app, ['Ask Theo']);
   cp = await win(app, 'chat.html', '[data-t=input]');
-  await checkWait(async () => (await cp.locator('[data-t=recent-item]').count()) === 3, 'recent questions are kept after Theo restarts');
+  await checkWait(async () => (await cp.locator('[data-t=recent-item]').count()) === 4, 'recent questions are kept after Theo restarts');
   check(await cp.isChecked('[data-t=where-browser]'), '…and so is the Browser choice');
   await cp.click('[data-t=clear-recent]');
   await checkWait(async () => !(await cp.isVisible('[data-t=recent]')), 'Clear removes the recent questions');

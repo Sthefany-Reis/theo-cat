@@ -55,3 +55,32 @@ test('only Claude and Anthropic pages stay inside Theo’s Claude window', () =>
     assert.strictEqual(isClaudePage(u), false, u);
   assert.strictEqual(isClaudePage('http://127.0.0.1:5000/new', ['127.0.0.1:5000']), true);
 });
+
+const { signInPage } = require('../../src/handoff');
+
+test('Google and Apple sign-in pages are recognised (and nothing else)', () => {
+  assert.strictEqual(signInPage('https://accounts.google.com/o/oauth2/v2/auth?client_id=x'), 'google');
+  assert.strictEqual(signInPage('https://appleid.apple.com/auth/authorize?x=1'), 'apple');
+  assert.strictEqual(signInPage('https://idmsa.apple.com/appleauth/'), 'apple');
+  for (const u of ['http://accounts.google.com/', 'https://accounts.google.com.evil.com/', 'https://apple.com/', 'https://claude.ai/login', 'nope'])
+    assert.strictEqual(signInPage(u), null, u);
+});
+
+const { askLink, isAssistantPage, ASSISTANTS, assistantId } = require('../../src/handoff');
+
+test('ChatGPT: the question goes into a chatgpt.com link', () => {
+  const r = askLink('Plan my week & budget?', ASSISTANTS.chatgpt.newChat);
+  assert.strictEqual(new URL(r.url).origin, 'https://chatgpt.com');
+  assert.strictEqual(new URL(r.url).searchParams.get('q'), 'Plan my week & budget?');
+  assert.strictEqual(assistantId('chatgpt'), 'chatgpt');
+  assert.strictEqual(assistantId('something else'), 'claude');
+});
+
+test('each assistant window keeps to its own site', () => {
+  assert.strictEqual(isAssistantPage('chatgpt', 'https://chatgpt.com/c/123'), true);
+  assert.strictEqual(isAssistantPage('chatgpt', 'https://auth.openai.com/log-in'), true);
+  assert.strictEqual(isAssistantPage('chatgpt', 'https://claude.ai/new'), false);
+  assert.strictEqual(isAssistantPage('claude', 'https://chatgpt.com/'), false);
+  assert.strictEqual(isAssistantPage('chatgpt', 'https://chatgpt.com.evil.com/'), false);
+  assert.strictEqual(signInPage('https://login.live.com/oauth20_authorize.srf'), 'microsoft');
+});

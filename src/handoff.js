@@ -1,9 +1,22 @@
 'use strict';
-// "Ask in Claude": Theo hands your question to Claude on claude.ai, where your own Claude
-// account (free or paid) answers it, either in Theo's own Claude window or in your browser.
-// Theo itself never calls an AI service, so it needs no API key and nothing is billed through Theo.
+// Ask Theo hands your question to an AI assistant's own website (Claude on claude.ai, or ChatGPT
+// on chatgpt.com), where your own account (free or paid) answers it, either in Theo's own window
+// or in your browser. Theo itself never calls an AI service, so it needs no API key and nothing is
+// billed through Theo.
 
-const CLAUDE_NEW = 'https://claude.ai/new';
+const ASSISTANTS = {
+  claude: {
+    name: 'Claude', company: 'Anthropic', newChat: 'https://claude.ai/new',
+    hosts: ['claude.ai', 'anthropic.com'],             // pages allowed inside Theo's Claude window
+  },
+  chatgpt: {
+    name: 'ChatGPT', company: 'OpenAI', newChat: 'https://chatgpt.com/',
+    hosts: ['chatgpt.com', 'openai.com'],               // pages allowed inside Theo's ChatGPT window
+  },
+};
+const assistantId = id => (ASSISTANTS[id] ? id : 'claude');
+
+const CLAUDE_NEW = ASSISTANTS.claude.newChat;
 // Very long links can be cut off or refused, so longer questions open an empty chat instead and
 // travel by the clipboard only (the window says to press Ctrl+V).
 const MAX_URL = 6000;
@@ -11,18 +24,19 @@ const MAX_TEXT = 100000;
 const MAX_RECENT = 8;
 
 /**
- * Builds the link that opens Claude with the question.
+ * Builds the link that opens the assistant with the question filled in (both sites read ?q=).
  * @param {string} text  the question
  * @param {string} [base] the "new chat" address (tests use a local stand-in)
  * @returns {{ok:false, message:string} | {ok:true, url:string, prefilled:boolean, text:string}}
  */
-function claudeLink(text, base = CLAUDE_NEW) {
+function askLink(text, base = CLAUDE_NEW) {
   const q = String(text || '').slice(0, MAX_TEXT).trim();
   if (!q) return { ok: false, message: 'Type a question first.' };
   const url = base + '?q=' + encodeURIComponent(q);
   if (url.length <= MAX_URL) return { ok: true, url, prefilled: true, text: q };
   return { ok: true, url: base, prefilled: false, text: q };
 }
+const claudeLink = askLink;
 
 /** Recent questions, newest first, without repeats; returns a new list. */
 function remember(list, text, max = MAX_RECENT) {
@@ -31,15 +45,33 @@ function remember(list, text, max = MAX_RECENT) {
   return (q ? [q, ...rest] : rest).slice(0, max);
 }
 
-// Pages allowed inside Theo's Claude window: Claude itself and Anthropic's sign-in pages.
-// Everything else (links in answers, help pages) opens in the normal browser.
-const CLAUDE_HOSTS = ['claude.ai', 'anthropic.com'];
-function isClaudePage(url, extraHosts = []) {
+// Is this one of the assistant's own pages? Everything else (links in answers, help pages) opens
+// in the normal browser.
+function isAssistantPage(id, url, extraHosts = []) {
   let u;
   try { u = new URL(url); } catch (e) { return false; }
-  if (extraHosts.includes(u.host)) return true;   // tests: the local stand-in for claude.ai
+  if (extraHosts.includes(u.host)) return true;   // tests: the local stand-in page
   if (u.protocol !== 'https:') return false;
-  return CLAUDE_HOSTS.some(h => u.hostname === h || u.hostname.endsWith('.' + h));
+  return ASSISTANTS[assistantId(id)].hosts.some(h => u.hostname === h || u.hostname.endsWith('.' + h));
+}
+const isClaudePage = (url, extraHosts) => isAssistantPage('claude', url, extraHosts);
+
+// Third-party sign-in pages the sites may send you to. Apple's and Microsoft's work inside Theo's
+// window; Google refuses to sign in inside other apps' windows, so Theo explains and offers email
+// or the browser instead.
+const APPLE_SIGN_IN = ['appleid.apple.com', 'idmsa.apple.com'];
+const MICROSOFT_SIGN_IN = ['login.live.com', 'login.microsoftonline.com', 'account.live.com'];
+function signInPage(url) {
+  let u;
+  try { u = new URL(url); } catch (e) { return null; }
+  if (u.protocol !== 'https:') return null;
+  if (u.hostname === 'accounts.google.com') return 'google';
+  if (APPLE_SIGN_IN.includes(u.hostname)) return 'apple';
+  if (MICROSOFT_SIGN_IN.includes(u.hostname)) return 'microsoft';
+  return null;
 }
 
-module.exports = { claudeLink, remember, isClaudePage, CLAUDE_NEW, MAX_URL, MAX_TEXT, MAX_RECENT };
+module.exports = {
+  ASSISTANTS, assistantId, askLink, claudeLink, remember, isAssistantPage, isClaudePage, signInPage,
+  CLAUDE_NEW, MAX_URL, MAX_TEXT, MAX_RECENT,
+};
