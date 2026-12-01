@@ -1,0 +1,586 @@
+'use strict';
+// The cat's body and brain. Platform-independent: works in screen coordinates (DIPs) and knows
+// nothing about windows. main.js feeds it the cursor + monitors and draws what renderState() returns.
+
+const HEAD = 60;            // transparent headroom above the sprite for hearts / Zzz (frame px)
+const WALK_SPEED = 70;      // speeds/forces are in frame px; multiplied by scale at runtime
+const RUN_SPEED = 300;
+const ACCEL = 1000;
+const GRAVITY = 2200;
+const MAX_POUNCE = 420;
+const FADE_TIME = 0.14;     // crossfade between poses (s)
+
+const rand = (a, b) => a + Math.random() * (b - a);
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+const isNight = () => { const h = new Date().getHours(); return h >= 23 || h < 6; };
+
+class Player {
+  constructor() { this.anim = null; this.index = 0; this.reverse = false; this.done = false; this.frozen = false; this.t = 0; }
+  play(a, reverse) { this.anim = a; this.reverse = !!reverse; this.done = false; this.frozen = false; this.t = 0; this.index = reverse ? a.durations.length - 1 : 0; }
+  hold(a, i) { this.anim = a; this.index = Math.min(i, a.durations.length - 1); this.reverse = false; this.done = true; this.frozen = true; this.t = 0; }
+  // Reversed clips are "getting up" moves: play them briskly instead of with the long settle-in holds.
+  dur() { const d = this.anim.durations[this.index]; return this.reverse ? Math.min(d, 200) : d; }
+  update(ms) {
+    if (this.frozen || this.done || !this.anim) return;
+    this.t += ms;
+    const n = this.anim.durations.length;
+    while (this.t >= this.dur()) {
+      this.t -= this.dur();
+      let next = this.reverse ? this.index - 1 : this.index + 1;
+      if (next < 0 || next >= n) {
+        if (this.anim.loop) next = this.reverse ? n - 1 : 0;
+        else { this.done = true; return; } // "once" and "holdLast" both rest on the final frame
+      }
+      this.index = next;
+    }
+  }
+}
+
+class Cat {
+  constructor() {
+    this.player = new Player();
+    this.particles = [];
+    this.scale = 0.58;
+    this.chaseEnabled = true;
+    this.x = 0; this.y = 0; this.vx = 0; this.vy = 0; this.targetVx = 0; this.targetX = 0;
+    this.jumpVx = 0; this.jumpH = 0; this.facing = 1; this.hitEdge = false; this.energy = 75;
+    this.state = 'Idle'; this.stateT = 0; this.stateDur = 0;
+    this.playAfterSit = false; this.chasePaw = false; this.firstLanding = true;
+    this.chaseUntil = 0; this.chaseCooldown = 0; this.lastPounce = -10;
+    this.zTimer = 0; this.heartTimer = 0; this.petAwayT = 0; this.petSitting = false; this.petCooldown = 0;
+    this.prev = null; this.fade = 1;
+    this.cursor = { x: 0, y: 0 }; this.lastCursor = null; this.cursorVx = 0; this.cursorVy = 0;
+    this.cursorSpeed = 0; this.lastCursorMove = -100;
+    this.mouseDown = false; this.downPos = { x: 0, y: 0 }; this.downAt = 0; this.grabDx = 0; this.grabDy = 0;
+    this.hovering = false; this.hoverT = 0; this.clickTimes = [];
+    this.areas = []; this.minX = 0; this.maxX = 1000; this.virtualTop = 0;
+    this.now = 0;
+  }
+
+  // ------------------------------------------------------------ setup
+  setSheet(sheet) {
+    this.sheet = sheet;
+    if (this.player.anim) {
+      const a = this.A(this.player.anim.name);
+      this.player.anim = a;
+      this.player.index = Math.min(this.player.index, a.durations.length - 1);
+    }
+    this.fade = 1; this.prev = null;
+  }
+  setScale(s) { this.scale = s; this.setScreens(this.areas); }
+  setScreens(workAreas) {
+    this.areas = workAreas;
+    const half = 72 * this.scale;
+    this.minX = Math.min(...workAreas.map(a => a.x)) + half;
+    this.maxX = Math.max(...workAreas.map(a => a.x + a.width)) - half;
+    this.virtualTop = Math.min(...workAreas.map(a => a.y));
+    if (this.x) this.x = Math.max(this.minX, Math.min(this.maxX, this.x));
+  }
+  arrive(area) { // drop in from above the middle of the main screen
+    this.x = area.x + area.width / 2;
+    this.y = area.y + 120 * this.scale;
+    this.facing = Math.random() < 0.5 ? 1 : -1;
+    this.goTo('Airborne');
+  }
+
+  // ------------------------------------------------------------ main update
+  update(dt, now, cursor) {
+    this.now = now;
+    this.readInput(dt, now, cursor);
+    this.think(dt, now);
+    this.physics(dt);
+    this.player.update(dt * 1000);
+    if (this.fade < 1) this.fade = Math.min(1, this.fade + dt / FADE_TIME);
+    this.updateParticles(dt);
+    this.updateEnergy(dt);
+  }
+
+  isBusy() { // moving or animating fast -> main loop runs at ~60 fps, else ~25 fps
+    return Math.abs(this.vx) > 1 || this.fade < 1 || this.mouseDown ||
+      ['Airborne', 'Dragged', 'Chase', 'Crouch', 'Land'].includes(this.state);
+  }
+
+  readInput(dt, now, cursor) {
+    this.cursor = cursor;
+    if (!this.lastCursor) this.lastCursor = cursor;
+    const ivx = (cursor.x - this.lastCursor.x) / dt, ivy = (cursor.y - this.lastCursor.y) / dt;
+    this.lastCursor = cursor;
+    this.cursorVx = this.cursorVx * 0.6 + ivx * 0.4;
+    this.cursorVy = this.cursorVy * 0.6 + ivy * 0.4;
+    const inst = Math.hypot(ivx, ivy);
+    this.cursorSpeed = this.cursorSpeed * 0.7 + inst * 0.3;
+    if (inst > 40) this.lastCursorMove = now;
+
+    if (this.mouseDown) {
+      if (this.state !== 'Dragged' && dist(cursor, this.downPos) > 6) {
+        this.chaseUntil = 0; this.chasePaw = false; this.playAfterSit = false;
+        this.goTo('Dragged');
+      }
+      if (now - this.downAt > 60) this.onMouseUp(); // safety net if a mouse-up was ever lost
+    }
+
+    // petting = resting / stroking the cursor over the cat
+    const r = this.catRect();
+    this.hovering = cursor.x >= r.x && cursor.x < r.x + r.w && cursor.y >= r.y && cursor.y < r.y + r.h;
+    if (this.hovering && !this.mouseDown) this.hoverT += dt; else this.hoverT = 0;
+    const s = this.state;
+    if (this.hoverT > 0.6 && now >= this.petCooldown && now - this.lastCursorMove < 1.5 &&
+        (s === 'Idle' || s === 'Sitting' || s === 'Walk' || (s === 'Play' && !this.chasePaw)))
+      this.goTo('Petted');
+
+    // noticing a fast-moving cursor nearby -> chase it
+    if (this.chaseEnabled && now >= this.chaseCooldown && this.energy > 15 && !this.mouseDown &&
+        (s === 'Idle' || s === 'Walk' || s === 'Sitting' || (s === 'Play' && !this.chasePaw)) &&
+        this.cursorSpeed > 900 && dist(cursor, { x: this.x, y: this.y - 80 * this.scale }) < 700) {
+      if (Math.random() < 0.6) this.startChase(now); else this.chaseCooldown = now + 4;
+    }
+  }
+
+  // ------------------------------------------------------------ behaviour
+  think(dt, now) {
+    this.stateT += dt;
+    const sc = this.scale;
+    switch (this.state) {
+      case 'Idle':
+        this.targetVx = 0;
+        if (this.stateT > this.stateDur) this.chooseNextActivity(now);
+        break;
+
+      case 'Walk':
+      case 'Run': {
+        const d = this.targetX - this.x;
+        const stopDist = this.vx * this.vx / (2 * ACCEL * sc);
+        if (Math.abs(d) <= stopDist + 4 || this.hitEdge || this.stateT > 25) { this.goTo('Idle', rand(1.5, 5)); break; }
+        const dir = d > 0 ? 1 : -1;
+        this.face(dir);
+        this.targetVx = dir * (this.state === 'Walk' ? WALK_SPEED : RUN_SPEED) * sc;
+        break;
+      }
+
+      case 'SitDown':
+        this.targetVx = 0;
+        if (this.player.done) {
+          if (this.playAfterSit) { this.playAfterSit = false; this.goTo('Play', rand(3, 6)); }
+          else this.goTo('Sitting', rand(4, 12));
+        }
+        break;
+
+      case 'Sitting':
+        this.targetVx = 0;
+        if (this.stateT > this.stateDur) {
+          const r = Math.random();
+          if (r < 0.25) this.goTo('Play', rand(2.5, 6));
+          else if (this.energy < 45 && r < 0.7) this.goTo('LieDown');
+          else this.goTo('StandUp');
+        }
+        break;
+
+      case 'StandUp':
+        if (this.player.done) this.goTo('Idle', rand(1, 3));
+        break;
+
+      case 'Play':
+        this.targetVx = 0;
+        if (this.chasePaw) {
+          const dx = this.cursor.x - this.x, above = this.y - this.cursor.y;
+          if (Math.abs(dx) > 12 * sc) this.face(dx > 0 ? 1 : -1);
+          if (now < this.chaseUntil && (Math.abs(dx) > 110 * sc || above > 300 * sc)) { this.chasePaw = false; this.goTo('Chase'); break; }
+          if (now - this.lastCursorMove > 2.5 || now >= this.chaseUntil) { this.chasePaw = false; this.stateT = 0; this.stateDur = rand(1.5, 3); }
+        } else if (this.stateT > this.stateDur) this.goTo('Sitting', rand(2, 6));
+        break;
+
+      case 'LieDown':
+        this.targetVx = 0;
+        if (this.player.done) this.goTo('Sleeping', rand(30, 90) * (isNight() ? 2.5 : 1));
+        break;
+
+      case 'Sleeping':
+        this.targetVx = 0;
+        this.zTimer -= dt;
+        if (this.zTimer <= 0) { this.zTimer = 1.6; this.spawnZ(); }
+        if (this.hoverT > 0.6) { this.heartTimer -= dt; if (this.heartTimer <= 0) { this.heartTimer = 0.9; this.spawnHeart(); } }
+        if (this.stateT > this.stateDur && this.energy > 60) this.goTo('WakeUp');
+        break;
+
+      case 'WakeUp':
+        if (this.player.done) this.goTo('Stretch');
+        break;
+
+      case 'Stretch':
+        this.targetVx = 0;
+        if (this.player.done) this.goTo('Idle', rand(1, 3));
+        break;
+
+      case 'Crouch':
+        this.targetVx = 0;
+        if (this.stateT > 0.16) this.launch();
+        break;
+
+      case 'Airborne':
+        if (this.vy < -120 * sc) this.holdFrame('jump', 1); else this.holdFrame('jump', 2);
+        break;
+
+      case 'Land':
+        this.targetVx = 0;
+        if (this.stateT > 0.18) {
+          if (this.firstLanding) { this.firstLanding = false; this.goTo('Stretch'); }
+          else if (now < this.chaseUntil) this.goTo('Chase');
+          else this.goTo('Idle', rand(1, 3));
+        }
+        break;
+
+      case 'Chase':
+        this.thinkChase(now);
+        break;
+
+      case 'Petted':
+        this.targetVx = 0;
+        this.heartTimer -= dt;
+        if (this.heartTimer <= 0) { this.heartTimer = 0.55; this.spawnHeart(); }
+        if (now - this.lastCursorMove > 3) { // a parked cursor isn't petting
+          this.petCooldown = now + 8;
+          this.goTo(this.petSitting ? 'Sitting' : 'Idle', rand(1.5, 4));
+          break;
+        }
+        if (!this.hovering) {
+          this.petAwayT += dt;
+          if (this.petAwayT > 0.5) this.goTo(this.petSitting ? 'Sitting' : 'Idle', rand(1.5, 4));
+        } else this.petAwayT = 0;
+        break;
+
+      case 'Dragged':
+        if (this.cursorVx > 250) this.face(1); else if (this.cursorVx < -250) this.face(-1);
+        break;
+    }
+  }
+
+  // What does the cat feel like doing next? Called whenever an idle moment runs out.
+  // This is the cat's "personality" - tweak the weights to make Tabby lazier, more playful, etc.
+  chooseNextActivity(now) {
+    const e = this.energy / 100, tired = 1 - e;
+    const cursorNearby = this.chaseEnabled && now >= this.chaseCooldown && now - this.lastCursorMove < 4 &&
+      Math.abs(this.cursor.x - this.x) < 900;
+    const w = [
+      30,                                              // 0 wander (walk)
+      14 * e,                                          // 1 zoomies (run)
+      16,                                              // 2 sit for a while
+      8 * e,                                           // 3 sit and play
+      3 + 45 * tired * tired + (isNight() ? 25 : 0),   // 4 nap
+      5,                                               // 5 stretch
+      5 * e,                                           // 6 hop
+      cursorNearby ? 12 * e : 0,                       // 7 hunt the cursor
+    ];
+    switch (weightedPick(w)) {
+      case 0: this.startWander(false); break;
+      case 1: this.startWander(true); break;
+      case 2: this.goTo('SitDown'); break;
+      case 3: this.playAfterSit = true; this.goTo('SitDown'); break;
+      case 4: this.goTo('LieDown'); break;
+      case 5: this.goTo('Stretch'); break;
+      case 6: this.jumpVx = this.facing * rand(60, 200) * this.scale; this.jumpH = rand(70, 150) * this.scale; this.goTo('Crouch'); break;
+      default: this.startChase(now); break;
+    }
+  }
+
+  thinkChase(now) {
+    const sc = this.scale;
+    const dx = this.cursor.x - this.x, above = this.y - this.cursor.y, adx = Math.abs(dx);
+    const dir = dx > 0 ? 1 : -1;
+    if (now >= this.chaseUntil || this.energy < 8 || now - this.lastCursorMove > 3.5) {
+      this.chaseUntil = 0;
+      this.chaseCooldown = now + rand(15, 40);
+      if (this.energy < 30) this.goTo('SitDown'); else this.goTo('Idle', rand(1, 3));
+      return;
+    }
+    const canPounce = above > 90 * sc && above < MAX_POUNCE * sc && now - this.lastPounce > 1.0;
+    if (adx > 28 * sc) {
+      this.face(dir);
+      this.targetVx = dir * (adx > 200 * sc ? RUN_SPEED : WALK_SPEED * 1.4) * sc;
+      if (adx < 150 * sc && canPounce) { this.pounce(dx, above, now); return; }
+    } else {
+      this.targetVx = 0;
+      if (above < 240 * sc && above > -100 * sc) {
+        if (Math.abs(this.vx) < 40 * sc) { this.chasePaw = true; this.playAfterSit = true; this.goTo('SitDown'); return; }
+      } else if (canPounce) { this.pounce(dx, above, now); return; }
+    }
+    this.animForSpeed();
+  }
+
+  pounce(dx, above, now) {
+    const sc = this.scale, g = GRAVITY * sc;
+    this.jumpH = Math.max(60 * sc, Math.min(above - 30 * sc, MAX_POUNCE * sc));
+    const tUp = Math.sqrt(2 * g * this.jumpH) / g;
+    const maxVx = 700 * sc;
+    this.jumpVx = Math.max(-maxVx, Math.min(maxVx, dx / tUp)); // reach the cursor at the top of the arc
+    this.lastPounce = now;
+    this.face(dx > 0 ? 1 : -1);
+    this.goTo('Crouch');
+  }
+
+  launch() {
+    this.vy = -Math.sqrt(2 * GRAVITY * this.scale * this.jumpH);
+    this.vx = this.jumpVx;
+    this.goTo('Airborne');
+  }
+
+  startChase(now) {
+    this.chaseUntil = now + rand(7, 14);
+    this.chasePaw = false;
+    this.spawnBang();
+    this.goTo('Chase');
+  }
+
+  startWander(run) {
+    const d = rand(150, run ? 900 : 550);
+    let dir = Math.random() < 0.5 ? 1 : -1;
+    if (this.x - this.minX < 250) dir = 1; else if (this.maxX - this.x < 250) dir = -1;
+    this.targetX = Math.max(this.minX, Math.min(this.maxX, this.x + dir * d));
+    this.goTo(run ? 'Run' : 'Walk');
+  }
+
+  runAwayFromCursor() {
+    let dir = this.cursor.x > this.x ? -1 : 1;
+    if ((dir < 0 && this.x - this.minX < 200) || (dir > 0 && this.maxX - this.x < 200)) dir = -dir;
+    this.targetX = Math.max(this.minX, Math.min(this.maxX, this.x + dir * rand(500, 900)));
+    this.chaseUntil = 0;
+    this.chaseCooldown = this.now + 30;
+    this.goTo('Run');
+  }
+
+  // ------------------------------------------------------------ state entry + animation helpers
+  goTo(s, dur = 0) {
+    const prev = this.state;
+    this.state = s; this.stateT = 0; this.stateDur = dur;
+    switch (s) {
+      case 'Idle': this.setAnim('idle'); break;
+      case 'Walk': this.setAnim('walk'); break;
+      case 'Run': this.setAnim('run'); break;
+      case 'SitDown': this.setAnim('sit'); break;
+      case 'Sitting': this.holdFrame('sit', 3); break;
+      case 'StandUp': this.setAnim('sit', true); break;
+      case 'Play': this.setAnim('play'); break;
+      case 'LieDown': this.setAnim('sleep'); break;
+      case 'Sleeping': this.holdFrame('sleep', 3); this.zTimer = 0.5; break;
+      case 'WakeUp': this.setAnim('sleep', true); break;
+      case 'Stretch': this.setAnim('stretch'); break;
+      case 'Crouch': this.holdFrame('jump', 0); break;
+      case 'Airborne': this.holdFrame('jump', 2); break;
+      case 'Land': this.holdFrame('jump', 3); break;
+      case 'Dragged': this.holdFrame('jump', 2); break;
+      case 'Chase': this.animForSpeed(); break;
+      case 'Petted':
+        this.petSitting = prev === 'Sitting' || prev === 'Play' || prev === 'SitDown';
+        if (this.petSitting) this.holdFrame('sit', 3); else this.holdFrame('idle', 3); // eyes closed, enjoying it
+        this.heartTimer = 0; this.petAwayT = 0;
+        break;
+    }
+  }
+
+  animForSpeed() {
+    const s = Math.abs(this.vx) / this.scale;
+    if (s > WALK_SPEED * 1.6) this.setAnim('run');
+    else if (s > 12) this.setAnim('walk');
+    else this.setAnim('idle');
+  }
+
+  A(name) { return this.sheet.anims[name] || Object.values(this.sheet.anims)[0]; }
+
+  setAnim(name, reverse = false) {
+    const a = this.A(name);
+    const p = this.player;
+    if (p.anim === a && a.loop && p.reverse === reverse && !p.frozen) return; // keep looping
+    this.startFade();
+    p.play(a, reverse);
+  }
+
+  holdFrame(name, index) {
+    const a = this.A(name);
+    const p = this.player;
+    if (p.anim === a && p.frozen && p.index === index) return;
+    this.startFade();
+    p.hold(a, index);
+  }
+
+  face(dir) {
+    if (dir === this.facing) return;
+    this.startFade();
+    this.facing = dir;
+  }
+
+  startFade() {
+    if (!this.player.anim) return;
+    this.prev = { row: this.player.anim.row, col: this.player.index, flip: this.facing < 0 };
+    this.fade = 0;
+  }
+
+  // ------------------------------------------------------------ physics
+  physics(dt) {
+    const sc = this.scale;
+    if (this.state === 'Dragged') {
+      this.x = this.cursor.x - this.grabDx;
+      this.y = Math.min(this.cursor.y - this.grabDy, this.groundAt(this.cursor.x - this.grabDx));
+      this.vx = this.vy = 0;
+      return;
+    }
+
+    if (this.state === 'Airborne') {
+      this.vy += GRAVITY * sc * dt;
+      this.x += this.vx * dt;
+      this.y += this.vy * dt;
+      if (this.x < this.minX) { this.x = this.minX; this.vx = -this.vx * 0.45; this.face(1); }
+      if (this.x > this.maxX) { this.x = this.maxX; this.vx = -this.vx * 0.45; this.face(-1); }
+      const top = this.virtualTop + (this.sheet.footY - 40) * sc;
+      if (this.y < top) { this.y = top; if (this.vy < 0) this.vy = 0; }
+      const gnd = this.groundAt(this.x);
+      if (this.y >= gnd && this.vy > 0) { this.y = gnd; this.vy = 0; this.vx *= 0.25; this.goTo('Land'); }
+      return;
+    }
+
+    // on the ground: ease toward the wanted speed
+    const a = ACCEL * sc * dt;
+    this.vx = this.vx < this.targetVx ? Math.min(this.targetVx, this.vx + a) : Math.max(this.targetVx, this.vx - a);
+    this.x += this.vx * dt;
+    this.hitEdge = false;
+    if (this.x < this.minX) { this.x = this.minX; this.vx = 0; this.hitEdge = true; }
+    if (this.x > this.maxX) { this.x = this.maxX; this.vx = 0; this.hitEdge = true; }
+
+    const ground = this.groundAt(this.x);
+    if (ground > this.y + 4) { this.vy = 0; this.goTo('Airborne'); } // walked off a ledge (e.g. onto a lower monitor)
+    else this.y = ground;
+  }
+
+  // Bottom of the work area (= top of the Windows taskbar / macOS Dock) of the monitor under px.
+  groundAt(px) {
+    const probeY = this.y - 20 * this.scale;
+    let best = Infinity, ground = 0;
+    for (const wa of this.areas) {
+      if (px >= wa.x && px < wa.x + wa.width && probeY >= wa.y - 400 && probeY < wa.y + wa.height + 400) return wa.y + wa.height;
+      const d = Math.abs(px - (wa.x + wa.width / 2));
+      if (d < best) { best = d; ground = wa.y + wa.height; }
+    }
+    return ground;
+  }
+
+  // ------------------------------------------------------------ mouse
+  onMouseDown() {
+    this.mouseDown = true;
+    this.downAt = this.now;
+    this.downPos = this.cursor;
+    this.grabDx = this.cursor.x - this.x;
+    this.grabDy = this.cursor.y - this.y;
+  }
+
+  onMouseUp() {
+    if (!this.mouseDown) return;
+    this.mouseDown = false;
+    if (this.state === 'Dragged') { // fling!
+      this.vx = Math.max(-1800, Math.min(1800, this.cursorVx)) * 0.8;
+      this.vy = Math.max(-1800, Math.min(900, this.cursorVy)) * 0.8;
+      this.goTo('Airborne');
+    } else this.onClicked();
+  }
+
+  onClicked() {
+    const now = this.now;
+    this.clickTimes = this.clickTimes.filter(t => now - t <= 2.5);
+    this.clickTimes.push(now);
+    const s = this.state;
+    if (s === 'Airborne' || s === 'Crouch' || s === 'Land') return;
+
+    if (this.clickTimes.length >= 4) { this.clickTimes = []; this.spawnBang(); this.runAwayFromCursor(); return; } // too much!
+
+    if (s === 'Sleeping' || s === 'LieDown' || s === 'WakeUp') { // startled awake
+      this.spawnBang();
+      this.jumpVx = 0; this.jumpH = rand(150, 220) * this.scale;
+      this.energy = Math.max(this.energy, 55);
+      this.launch();
+      return;
+    }
+
+    const r = Math.random();
+    if (r < 0.45) { this.goTo('Petted'); this.spawnHeart(); }
+    else if (r < 0.75) { this.jumpVx = 0; this.jumpH = rand(90, 160) * this.scale; this.goTo('Crouch'); }
+    else { this.playAfterSit = true; this.goTo('SitDown'); }
+  }
+
+  // ------------------------------------------------------------ menu commands
+  callHere(c) {
+    this.x = Math.max(this.minX, Math.min(this.maxX, c.x));
+    this.y = Math.min(c.y, this.groundAt(this.x));
+    this.vx = this.vy = 0;
+    this.chaseUntil = 0;
+    this.goTo('Airborne');
+  }
+  nap() { if (this.state !== 'Sleeping' && this.state !== 'LieDown') { this.chaseUntil = 0; this.goTo('LieDown'); } }
+  play() {
+    this.energy = Math.max(this.energy, 60);
+    if (this.state === 'Sleeping') this.goTo('WakeUp'); else this.startChase(this.now);
+  }
+
+  // ------------------------------------------------------------ geometry for hit-testing + drawing
+  windowBox() { // the cat's drawing box in screen DIPs (sprite + headroom)
+    const sc = this.scale, s = this.sheet;
+    return { x: this.x - s.frameW * sc / 2, y: this.y - (HEAD + s.footY) * sc, w: s.frameW * sc, h: (s.frameH + HEAD) * sc };
+  }
+
+  catRect() { // opaque area of the current frame, in screen DIPs
+    if (!this.player.anim) return { x: 0, y: 0, w: 0, h: 0 };
+    const s = this.sheet, sc = this.scale, box = this.windowBox();
+    const b = s.bounds[this.player.anim.row][this.player.index];
+    const bl = this.facing > 0 ? b.x : s.frameW - (b.x + b.w);
+    return { x: box.x + bl * sc, y: box.y + (HEAD + b.y) * sc, w: b.w * sc, h: b.h * sc };
+  }
+
+  renderState() {
+    if (!this.player.anim) return null;
+    const box = this.windowBox();
+    return {
+      box,                        // screen DIPs
+      scale: this.scale,
+      head: HEAD,
+      row: this.player.anim.row, col: this.player.index, flip: this.facing < 0,
+      prev: this.fade < 1 ? this.prev : null,
+      fade: this.fade,
+      particles: this.particles.map(p => ({
+        text: p.text, color: p.color, x: p.x, y: p.y, size: p.size, font: p.font,
+        alpha: Math.max(0, Math.min(1, Math.min(p.age / 0.2, (p.life - p.age) / 0.5))),
+      })),
+    };
+  }
+
+  // ------------------------------------------------------------ particles (in frame px, relative to the box)
+  spawnHeart() { this.spawn('♥', '#f05c80', 20, 0, -36, 1.6, 0.15, 'symbol', 6); }
+  spawnZ() { this.spawn(Math.random() < 0.5 ? 'z' : 'Z', '#6070b0', 14, 13, -22, 2.6, 5, 'text', -2); }
+  spawnBang() { this.spawn('!', '#eba028', 30, 0, -14, 0.9, 0, 'text', 0); }
+
+  spawn(text, color, size, vx, vy, life, grow, font, jitter) {
+    if (!this.player.anim) return;
+    const s = this.sheet;
+    const b = s.bounds[this.player.anim.row][this.player.index];
+    let hx = b.x + b.w - 34 + rand(-jitter, jitter); // just above the head (sprites face right)
+    const hy = HEAD + b.y - 4;
+    if (this.facing < 0) { hx = s.frameW - hx; vx = -vx; }
+    this.particles.push({ text, color, size, grow, font, x: hx, y: hy, vx: vx + rand(-6, 6), vy, life, age: 0 });
+  }
+
+  updateParticles(dt) {
+    for (const p of this.particles) { p.age += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.size += p.grow * dt; }
+    this.particles = this.particles.filter(p => p.age < p.life);
+  }
+
+  updateEnergy(dt) {
+    const rates = { Walk: -0.35, Run: -1.5, Chase: -1.3, Play: -0.7, Crouch: -1, Airborne: -1,
+                    Sleeping: 2, LieDown: 0.5, Sitting: 0.25, Petted: 0.25 };
+    const rate = rates[this.state] !== undefined ? rates[this.state] : 0.08;
+    this.energy = Math.max(0, Math.min(100, this.energy + rate * dt));
+  }
+}
+
+function weightedPick(w) {
+  const total = w.reduce((s, v) => s + Math.max(0, v), 0);
+  let r = Math.random() * total;
+  for (let i = 0; i < w.length; i++) { r -= Math.max(0, w[i]); if (r <= 0) return i; }
+  return 0;
+}
+
+module.exports = { Cat, HEAD };

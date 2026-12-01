@@ -1,0 +1,88 @@
+{
+  "image": "Classic-Tabby.png",
+  "frameWidth": 192,
+  "frameHeight": 192,
+  "columns": 4,
+  "animations": {
+    "idle": {
+      "row": 0,
+      "durationsMs": [
+        1200,
+        250,
+        90,
+        70
+      ],
+      "playback": "loop"
+    },
+    "walk": {
+      "row": 1,
+      "durationsMs": [
+        130,
+        130,
+        130,
+        130
+      ],
+      "playback": "loop"
+    },
+    "run": {
+      "row": 2,
+      "durationsMs": [
+        90,
+        90,
+        90,
+        90
+      ],
+      "playback": "loop"
+    },
+    "sit": {
+      "row": 3,
+      "durationsMs": [
+        140,
+        140,
+        180,
+        700
+      ],
+      "playback": "holdLast"
+    },
+    "sleep": {
+      "row": 4,
+      "durationsMs": [
+        350,
+        220,
+        900,
+        1050
+      ],
+      "playback": "holdLast"
+    },
+    "jump": {
+      "row": 5,
+      "durationsMs": [
+        150,
+        95,
+        175,
+        145
+      ],
+      "playback": "once"
+    },
+    "play": {
+      "row": 6,
+      "durationsMs": [
+        300,
+        150,
+        180,
+        240
+      ],
+      "playback": "loop"
+    },
+    "stretch": {
+      "row": 7,
+      "durationsMs": [
+        220,
+        220,
+        550,
+        200
+      ],
+      "playback": "once"
+    }
+  }
+}

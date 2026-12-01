@@ -1,0 +1,139 @@
+'use strict';
+// Draws the cat on this monitor's overlay. All behaviour lives in the main process; this page
+// only turns the state it receives into pixels (and reports clicks on the cat).
+
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+
+let origin = { x: 0, y: 0 }; // this overlay's top-left, in screen DIPs
+let sheet = null;            // { frameW, frameH, pixelBlock, img }
+let prepared = null;         // scaled source for the current physical scale
+let state = null;
+let lastBox = null;          // area drawn last frame (canvas px), cleared before the next one
+let raf = 0;
+
+function resize() {
+  const d = window.devicePixelRatio || 1;
+  canvas.width = Math.round(innerWidth * d);
+  canvas.height = Math.round(innerHeight * d);
+  lastBox = null;
+  prepared = null;
+  schedule();
+}
+addEventListener('resize', resize);
+resize();
+
+tabby.onOrigin(a => {
+  origin = { x: a.x, y: a.y };
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  lastBox = null;
+  schedule();
+});
+
+tabby.onSheet(async s => {
+  const img = new Image();
+  img.src = s.dataUrl;
+  await img.decode();
+  sheet = { frameW: s.frameW, frameH: s.frameH, pixelBlock: s.pixelBlock, img };
+  prepared = null;
+  schedule();
+});
+
+tabby.onState(st => { state = st; schedule(); });
+
+function schedule() {
+  if (!raf) raf = requestAnimationFrame(() => { raf = 0; draw(); });
+}
+
+// Painted art: smooth scaling. Pixel art at a whole multiple: nearest-neighbour (hard edges).
+// Pixel art in between: "sharp bilinear" - enlarge with nearest-neighbour to the next whole
+// multiple, then smooth down, so every art pixel ends up the same width.
+function prepare(ps) {
+  const key = ps.toFixed(4);
+  if (prepared && prepared.key === key) return prepared;
+  const n = sheet.pixelBlock;
+  if (n <= 1) {
+    prepared = { key, source: sheet.img, srcScale: 1, smooth: true };
+  } else {
+    const k = n * ps; // screen px per art pixel
+    if (Math.abs(k - Math.round(k)) < 0.12) {
+      prepared = { key, source: sheet.img, srcScale: 1, smooth: false };
+    } else {
+      const M = Math.ceil(k);
+      const off = document.createElement('canvas');
+      off.width = Math.round(sheet.img.width / n * M);
+      off.height = Math.round(sheet.img.height / n * M);
+      const o = off.getContext('2d');
+      o.imageSmoothingEnabled = false;
+      o.drawImage(sheet.img, 0, 0, off.width, off.height);
+      prepared = { key, source: off, srcScale: M / n, smooth: true };
+    }
+  }
+  return prepared;
+}
+
+function drawFrame(p, row, col, flip, x, y, w, h, alpha) {
+  const ss = p.srcScale;
+  const sx = col * sheet.frameW * ss, sy = row * sheet.frameH * ss, sw = sheet.frameW * ss, sh = sheet.frameH * ss;
+  ctx.globalAlpha = alpha;
+  if (flip) {
+    ctx.save();
+    ctx.translate(x + w, y);
+    ctx.scale(-1, 1);
+    ctx.drawImage(p.source, sx, sy, sw, sh, 0, 0, w, h);
+    ctx.restore();
+  } else {
+    ctx.drawImage(p.source, sx, sy, sw, sh, x, y, w, h);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function draw() {
+  const d = window.devicePixelRatio || 1;
+  if (lastBox) ctx.clearRect(lastBox.x, lastBox.y, lastBox.w, lastBox.h);
+  lastBox = null;
+  if (!state || !sheet) return;
+
+  const ps = state.scale * d;          // canvas px per sprite px
+  const p = prepare(ps);
+  const fw = sheet.frameW, fh = sheet.frameH;
+  const left = Math.round((state.box.x - origin.x) * d);
+  const top = Math.round((state.box.y - origin.y) * d);
+  const w = Math.round(fw * ps), h = Math.round(fh * ps);
+  const spriteTop = top + Math.round(state.head * ps);
+
+  ctx.imageSmoothingEnabled = p.smooth;
+  ctx.imageSmoothingQuality = 'high';
+  drawFrame(p, state.row, state.col, state.flip, left, spriteTop, w, h, 1);
+  if (state.prev) drawFrame(p, state.prev.row, state.prev.col, state.prev.flip, left, spriteTop, w, h, 1 - state.fade);
+
+  // hearts, Zzz and "!" - outlined so they read on any wallpaper
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  for (const q of state.particles) {
+    if (q.alpha <= 0) continue;
+    const em = q.size * ps;
+    const fx = left + q.x * ps, fy = top + q.y * ps;
+    const family = q.font === 'symbol'
+      ? '"Segoe UI Symbol", "Apple Symbols", "Segoe UI", -apple-system, sans-serif'
+      : '"Segoe UI", -apple-system, "Helvetica Neue", sans-serif';
+    ctx.font = `bold ${em.toFixed(1)}px ${family}`;
+    ctx.globalAlpha = q.alpha;
+    ctx.lineWidth = Math.max(2, 4 * ps);
+    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+    ctx.strokeText(q.text, fx, fy);
+    ctx.fillStyle = q.color;
+    ctx.fillText(q.text, fx, fy);
+  }
+  ctx.globalAlpha = 1;
+
+  const m = Math.round(40 * ps) + 4;
+  lastBox = { x: left - m, y: top - m, w: w + 2 * m, h: Math.round((fh + state.head) * ps) + 2 * m };
+}
+
+// Clicks only reach this page while the cursor is over the cat (the window is click-through otherwise).
+addEventListener('mousedown', e => { if (e.button === 0) tabby.mouse('down'); });
+addEventListener('mouseup', e => { if (e.button === 0) tabby.mouse('up'); });
+addEventListener('contextmenu', e => { e.preventDefault(); tabby.mouse('menu'); });
+addEventListener('dragstart', e => e.preventDefault());
