@@ -20,20 +20,31 @@ Right-click Theo (or his icon in the system tray):
 ## Ask Theo
 
 Type a question beside Theo and press **Enter** (or **Ask in Claude ↗**). Theo opens
-**claude.ai** in your browser with the question already filled in, and your own Claude account
-answers it: **a free account works**, and Pro or Max works too. Theo needs no API key and
-nothing is billed through Theo.
+**claude.ai** with the question already filled in, and your own Claude account answers it:
+**a free account works**, and Pro or Max works too. Theo needs no API key and nothing is billed
+through Theo.
 
+- **Open in:** *Theo's window* (the default) shows Claude in its own window from Theo, so you can
+  read the answer and keep chatting there; *Browser* opens it in your normal browser instead.
+  Theo remembers your choice.
+- **Signing in to Theo's window:** the first time, sign in with your **email**.
+  Google and Apple sign-in open in the browser instead, so they won't sign in Theo's
+  window. You stay signed in until you click **Sign out of Claude in Theo**.
+- **Recent questions:** your last 8 questions are listed; click one to put it back in the box,
+  or **Clear** to delete the list. It's saved on this computer only (`ask-recent.json` in Theo's
+  data folder). The answers themselves stay in Claude.
 - The question is also **copied**, so if it isn't filled in (or it's very long, which opens an
   empty chat instead), just press **Ctrl+V** in Claude.
 - Shift+Enter adds a new line. Closing the window keeps an unsent question until Theo is quit.
 - Theo sits down and shows his thinking dots (•••) for a moment as he hands the question over.
 - To ask about a file (a CV, a PDF, some code), attach it in Claude itself.
 
-**Privacy.** Theo doesn't call any AI service, store keys or keep your questions. The question
-goes to Anthropic only when it opens in Claude, under your Claude account. It is also on the
-clipboard and, because it travels in the link, it can appear in your browser's history.
-Theo 2.0 could save an encrypted API key; this version deletes it on start.
+**Privacy and safety.** Theo doesn't call any AI service or store keys. The question goes to
+Anthropic only when it opens in Claude, under your Claude account. Theo's Claude window is the
+real claude.ai website in a sandbox: it has no access to Theo or your files (except ones you pick
+to attach), only Claude and Anthropic pages load in it, and any other link opens in your browser.
+Questions opened in the browser can appear in its history. Theo 2.0 could save an encrypted API
+key; this version deletes it on start.
 
 ## Install
 
@@ -54,7 +65,8 @@ npm run dist:win    # build Windows installers into dist/
 ```
 
 The tests never touch your real data, music, browser or Claude account: they run with a
-temporary data folder and a pretend Spotify player, and links are recorded instead of opened.
+temporary data folder, a pretend Spotify player and a local stand-in page for claude.ai, and links
+are recorded instead of opened.
 
 GitHub Actions runs the tests on every push and pull request (unit tests on Linux and Windows,
 end-to-end tests on Windows). Installers are only built from a `v*` tag or the "Run workflow"
@@ -66,5 +78,5 @@ button, and only after every test passes.
 - `src/renderer/`: draws the cat on each monitor's overlay
 - `src/sprites.js`: loads and measures sprite sheets ("coats")
 - `src/media.js`: reads and controls the Spotify app without a login
-- `src/handoff.js`: builds the claude.ai link for Ask Theo (long questions go by clipboard)
+- `src/handoff.js`: Ask Theo helpers: the claude.ai link, recent questions, which pages stay in Theo’s Claude window
 - `src/ui/`: the Music card and the Ask Theo window

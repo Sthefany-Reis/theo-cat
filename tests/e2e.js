@@ -5,9 +5,11 @@
 //   npm run test:e2e            (screenshots go to tests/output/)
 //
 // Safety: TABBY_TEST=1 with its own temporary data folder; links are recorded, not opened;
-// Spotify is a pretend player (TABBY_MEDIA_MOCK=1). No real music, browser or AI service is touched.
+// Spotify is a pretend player (TABBY_MEDIA_MOCK=1); claude.ai is a local stand-in page
+// (TABBY_CLAUDE_URL). No real music, browser, website or AI service is touched.
 
 const fs = require('fs');
+const http = require('http');
 const os = require('os');
 const path = require('path');
 const { _electron: electron } = require('playwright-core');
@@ -127,48 +129,112 @@ async function musicFlow() {
   await app.close();
 }
 
+// A local stand-in for claude.ai: shows the q= question, with links that lead away from Claude.
+function startFakeClaude() {
+  return new Promise(resolve => {
+    const srv = http.createServer((req, res) => {
+      const u = new URL(req.url, 'http://x');
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      const q = (u.searchParams.get('q') || '').replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+      res.end(`<!doctype html><title>Fake Claude</title><textarea id="q">${q}</textarea><p id="path">${u.pathname}</p>
+        <a id="away" href="https://example.com/docs">same-tab link</a>
+        <a id="popup" href="https://example.com/popup" target="_blank">new-tab link</a>
+        <a id="chat" href="/chat/42">a chat</a>`);
+    });
+    srv.listen(0, '127.0.0.1', () => resolve({ srv, base: `http://127.0.0.1:${srv.address().port}/new` }));
+  });
+}
+
 async function chatFlow() {
   console.log('\n3. Ask Theo: hands the question to Claude (no key, no paid account)');
   // an encrypted key left by Theo 2.0 is removed on start
   fs.writeFileSync(path.join(DATA, 'ai-key.bin'), 'old-encrypted-key');
-  const app = await launch();
+  const fake = await startFakeClaude();
+  let app = await launch({ TABBY_CLAUDE_URL: fake.base });
   check(!fs.existsSync(path.join(DATA, 'ai-key.bin')), 'an API key saved by an older version is deleted');
   await menu(app, ['Ask Theo']);
-  const cp = await win(app, 'chat.html', '[data-t=input]');
-  check(!(await cp.isVisible('[data-t=api-key]')) && (await cp.locator('input[type=password]').count()) === 0, 'no API key setup: the question box is ready straight away');
+  let cp = await win(app, 'chat.html', '[data-t=input]');
+  check((await cp.locator('input[type=password]').count()) === 0, 'no API key setup: the question box is ready straight away');
   check(/free account works/i.test(await cp.textContent('body')), 'says a free Claude account works');
   check(/goes to Anthropic through your Claude account/.test(await cp.textContent('[data-t=privacy]')), 'explains where the question goes');
   check(await cp.isDisabled('[data-t=ask]'), 'Ask is disabled until something is typed');
+  check(await cp.isChecked('[data-t=where-theo]'), 'opens in Theo’s own Claude window by default');
+  check(!(await cp.isVisible('[data-t=recent]')), 'no recent questions yet');
   await shot(cp, '03-ask-empty');
 
   // Shift+Enter is a new line, not a send
   await cp.fill('[data-t=input]', 'line one');
   await cp.press('[data-t=input]', 'Shift+Enter');
   await cp.type('[data-t=input]', 'line two');
-  check((await cp.inputValue('[data-t=input]')) === 'line one\nline two' && (await main(app, () => global.__theo.opened.length)) === 0, 'Shift+Enter adds a new line without asking');
+  check((await cp.inputValue('[data-t=input]')) === 'line one\nline two' && !(await main(app, () => !!global.__theo.claudeWin())), 'Shift+Enter adds a new line without asking');
 
-  // Enter: opens Claude with the question and copies it
+  // Enter: Theo's Claude window opens with the question filled in, and it's copied
   const q = 'Explain C++ pointers as if I’m ten & show an example?\nKeep it short.';
   await cp.fill('[data-t=input]', q);
   await cp.press('[data-t=input]', 'Enter');
-  await checkWait(async () => (await main(app, () => global.__theo.opened.length)) === 1, 'Enter opens Claude');
-  const url = new URL(await main(app, () => global.__theo.opened.at(-1)));
-  check(url.origin === 'https://claude.ai' && url.pathname === '/new' && url.searchParams.get('q') === q, 'the question is filled into a new Claude chat, exactly as typed');
+  const cw = await win(app, '127.0.0.1', '#q');
+  check(new URL(cw.url()).searchParams.get('q') === q && (await cw.inputValue('#q')) === q, 'Theo’s Claude window opens with the question filled in, exactly as typed');
+  check((await main(app, () => global.__theo.opened.length)) === 0, '…and nothing opens in the browser');
   await checkWait(async () => (await main(app, ({ clipboard }) => clipboard.readText())) === q, 'the question is also copied, to paste with Ctrl+V', 3000);
-  await checkWait(async () => /Opened in Claude/.test(await cp.textContent('[data-t=msg]')), 'the window says it opened Claude and how to paste');
+  await checkWait(async () => /Opened in Theo’s Claude window/.test(await cp.textContent('[data-t=msg]')), 'Ask Theo says where it opened and how to paste');
   check((await cp.inputValue('[data-t=input]')) === '', 'the box is cleared after asking');
   check(await main(app, () => global.__theo.cat.thinking), 'Theo shows his thinking dots as he hands it over');
   await checkWait(async () => !(await main(app, () => global.__theo.cat.thinking)), '…and goes back to normal', 6000);
-  await shot(cp, '04-ask-sent');
+  const sandboxed = await main(app, () => {
+    const p = global.__theo.claudeWin().webContents.getLastWebPreferences();
+    return p.sandbox === true && p.contextIsolation === true && !p.nodeIntegration && !p.preload;
+  });
+  check(sandboxed, 'the Claude window is sandboxed and has no access to Theo');
+
+  // only Claude pages stay in that window; other links go to the browser
+  await cw.click('#chat');
+  await checkWait(async () => cw.url().includes('/chat/42'), 'Claude’s own pages open inside the window');
+  await cw.evaluate(() => document.getElementById('away').click()); // Theo blocks this navigation, so don't wait for it
+  await checkWait(async () => (await main(app, () => global.__theo.opened.slice())).includes('https://example.com/docs'), 'a link to another site opens in the browser');
+  check(cw.url().includes('/chat/42'), '…and the Claude window stays on Claude');
+  await cw.evaluate(() => document.getElementById('popup').click());
+  await checkWait(async () => (await main(app, () => global.__theo.opened.slice())).includes('https://example.com/popup'), 'a new-tab link to another site opens in the browser too');
+  check(app.windows().filter(w => !w.isClosed() && w.url().includes('example.com')).length === 0, '…and no stray window appears');
+
+  // a second question reuses the same Claude window
+  await cp.fill('[data-t=input]', 'What is a reference?');
+  await cp.click('[data-t=ask]');
+  await checkWait(async () => (await cw.inputValue('#q').catch(() => '')) === 'What is a reference?', 'the next question opens in the same Claude window');
+  check(app.windows().filter(w => !w.isClosed() && w.url().includes('127.0.0.1')).length === 1, '…without opening another one');
+
+  // recent questions
+  await checkWait(async () => (await cp.locator('[data-t=recent-item]').count()) === 2, 'recent questions are listed');
+  check((await cp.locator('[data-t=recent-item]').first().getAttribute('title')) === 'What is a reference?', '…newest first');
+  await cp.locator('[data-t=recent-item]').nth(1).click();
+  check((await cp.inputValue('[data-t=input]')) === q, 'clicking a recent question puts it back in the box');
+  await shot(cp, '04-ask-recent');
+
+  // the browser option
+  await cp.check('[data-t=where-browser]');
+  await checkWait(async () => (await main(app, () => global.__theo.settings().askIn)) === 'browser', 'choosing Browser is remembered');
+  const before = await main(app, () => global.__theo.opened.length);
+  await cp.press('[data-t=input]', 'Enter');
+  await checkWait(async () => (await main(app, () => global.__theo.opened.length)) === before + 1, 'with Browser chosen, the question opens in the browser');
+  const url = new URL(await main(app, () => global.__theo.opened.at(-1)));
+  check(url.searchParams.get('q') === q, '…filled in, exactly as typed');
+  check(/Opened in your browser/.test(await cp.textContent('[data-t=msg]')), '…and Ask Theo says so');
 
   // a very long question opens an empty chat and relies on the clipboard
-  const long = 'Please review this:\n' +'int x = 0; '.repeat(800);
+  const long = 'Please review this:\n' + 'int x = 0; '.repeat(800);
   await cp.fill('[data-t=input]', long);
   await cp.click('[data-t=ask]');
-  await checkWait(async () => (await main(app, () => global.__theo.opened.length)) === 2, 'a long question still opens Claude');
-  check((await main(app, () => global.__theo.opened.at(-1))) === 'https://claude.ai/new', '…as an empty chat (too long for a link)');
+  await checkWait(async () => (await main(app, () => global.__theo.opened.length)) === before + 2, 'a long question still opens Claude');
+  check((await main(app, () => global.__theo.opened.at(-1))) === fake.base, '…as an empty chat (too long for a link)');
   await checkWait(async () => (await main(app, ({ clipboard }) => clipboard.readText())) === long.trim(), '…with the whole question copied', 3000);
   check((await cp.textContent('[data-t=msg]')).includes('Press Ctrl+V'), '…and says to paste it');
+
+  // signing out of Claude in Theo clears that window's sign-in
+  await main(app, async ({ session }) => {
+    await session.fromPartition('persist:claude').cookies.set({ url: 'https://claude.ai', name: 'sessionKey', value: 'pretend' });
+  });
+  await cp.click('[data-t=sign-out]');
+  await checkWait(async () => (await main(app, ({ session }) => session.fromPartition('persist:claude').cookies.get({}))).length === 0, 'Sign out of Claude in Theo clears its sign-in');
+  check(!(await main(app, () => !!global.__theo.claudeWin())), '…and closes the Claude window');
 
   // an unsent question is kept when the window is closed and reopened
   await cp.fill('[data-t=input]', 'half-typed thought');
@@ -176,10 +242,22 @@ async function chatFlow() {
   await cp.press('[data-t=input]', 'Escape').catch(() => {}); // the window closes mid-keypress
   await waitFor(async () => !(await main(app, () => !!global.__theo.chatWin())), 5000, 'chat closed');
   await menu(app, ['Ask Theo']);
-  const cp2 = await win(app, 'chat.html', '[data-t=input]');
-  await checkWait(async () => (await cp2.inputValue('[data-t=input]')) === 'half-typed thought', 'closing and reopening keeps the unsent question');
+  cp = await win(app, 'chat.html', '[data-t=input]');
+  await checkWait(async () => (await cp.inputValue('[data-t=input]')) === 'half-typed thought', 'closing and reopening keeps the unsent question');
+  await app.close();
+
+  // recent questions and the browser choice survive a restart; Clear empties the list
+  app = await launch({ TABBY_CLAUDE_URL: fake.base });
+  await menu(app, ['Ask Theo']);
+  cp = await win(app, 'chat.html', '[data-t=input]');
+  await checkWait(async () => (await cp.locator('[data-t=recent-item]').count()) === 3, 'recent questions are kept after Theo restarts');
+  check(await cp.isChecked('[data-t=where-browser]'), '…and so is the Browser choice');
+  await cp.click('[data-t=clear-recent]');
+  await checkWait(async () => !(await cp.isVisible('[data-t=recent]')), 'Clear removes the recent questions');
+  check(!fs.existsSync(path.join(DATA, 'ask-recent.json')), '…from the computer too');
   check(!fs.readdirSync(DATA).some(n => /key/i.test(n)), 'nothing key-like is stored in the app data folder');
   await app.close();
+  fake.srv.close();
 }
 
 // ===================================================================================== run

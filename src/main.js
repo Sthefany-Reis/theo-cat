@@ -9,19 +9,23 @@
 // The Music card and Ask Theo are ordinary windows opened next to the cat. Theo itself never calls
 // an AI service and stores no keys.
 
-const { app, BrowserWindow, screen, Tray, Menu, ipcMain, shell, dialog, clipboard, nativeTheme } = require('electron');
+const { app, BrowserWindow, screen, Tray, Menu, ipcMain, shell, dialog, clipboard, nativeTheme, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { findSheets, loadSheet, sheetForRenderer, faceIcon, coatName } = require('./sprites');
 const { Cat } = require('./cat');
 const { createMedia } = require('./media');
-const { claudeLink } = require('./handoff');
+const { claudeLink, remember, isClaudePage, CLAUDE_NEW } = require('./handoff');
 
 const SIZES = { Small: 0.42, Medium: 0.58, Large: 0.8 };
 const TEST = process.env.TABBY_TEST === '1';
 
-// Tests use their own data folder and a pretend Spotify.
+// Tests use their own data folder, a pretend Spotify and a local stand-in page for claude.ai.
 if (TEST && process.env.TABBY_USER_DATA) app.setPath('userData', process.env.TABBY_USER_DATA);
+const CLAUDE_BASE = (TEST && process.env.TABBY_CLAUDE_URL) || CLAUDE_NEW;
+const TEST_HOSTS = CLAUDE_BASE === CLAUDE_NEW ? [] : [new URL(CLAUDE_BASE).host];
+// Theo's Claude window keeps its own sign-in here, apart from Theo's other windows.
+const CLAUDE_PARTITION = 'persist:claude';
 
 let settings, settingsPath, userCoatsDir, bundledCoatsDir;
 let sheet = null;
@@ -29,9 +33,10 @@ let cat = null;
 let tray = null;
 let hidden = false;
 let media = null;
-let chatWin = null, musicWin = null;
+let chatWin = null, musicWin = null, claudeWin = null;
 let chatBounds = null;   // where the user left the chat window (this session)
 let chatDraft = '';      // unsent question, kept if the window is closed and reopened
+let recent = [], recentPath = null; // recent questions, newest first (this computer only)
 const overlays = new Map(); // displayId -> { win, area, ready, ignoring, drawing }
 const opened = [];          // test mode: links that would have been opened
 
@@ -61,7 +66,7 @@ process.on('unhandledRejection', e => logError('main', e));
 // ---------------------------------------------------------------- settings
 // Unknown keys (e.g. from Tabby 1.1) are kept as they are, so older data is never lost.
 function loadSettings() {
-  const defaults = { size: 'Medium', coat: '', chase: true };
+  const defaults = { size: 'Medium', coat: '', chase: true, askIn: 'theo' }; // askIn: 'theo' | 'browser'
   try { return Object.assign(defaults, JSON.parse(fs.readFileSync(settingsPath, 'utf8'))); }
   catch (e) { return defaults; }
 }
@@ -237,7 +242,7 @@ function guard(win, name) {
 
 function openChat() {
   if (chatWin && !chatWin.isDestroyed()) { chatWin.show(); chatWin.focus(); return chatWin; }
-  const bounds = chatBounds || besideCat(420, 500);
+  const bounds = chatBounds || besideCat(420, 620);
   chatWin = new BrowserWindow(Object.assign({}, bounds, {
     minWidth: 320, minHeight: 340, frame: false, resizable: true, show: false,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#111827' : '#f7f9fc', // matches the chat's blue theme
@@ -250,6 +255,50 @@ function openChat() {
   chatWin.on('closed', () => { chatWin = null; });
   chatWin.loadFile(path.join(__dirname, 'ui', 'chat.html'));
   return chatWin;
+}
+
+// Claude (claude.ai) inside Theo: the real website in its own window, signed in with the user's
+// own Claude account. It gets no access to Theo (no preload, sandboxed), and only Claude's own
+// pages load here; any other link opens in the normal browser.
+function openClaude(url) {
+  if (claudeWin && !claudeWin.isDestroyed()) {
+    claudeWin.loadURL(url).catch(e => logError('claude', e));
+    if (claudeWin.isMinimized()) claudeWin.restore();
+    claudeWin.show(); claudeWin.focus();
+    return claudeWin;
+  }
+  const ses = session.fromPartition(CLAUDE_PARTITION);
+  // Copy buttons in Claude may write to the clipboard; nothing else (camera, mic, location…).
+  ses.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === 'clipboard-sanitized-write'));
+  ses.setPermissionCheckHandler((_wc, perm) => perm === 'clipboard-sanitized-write');
+  claudeWin = new BrowserWindow(Object.assign({}, besideCat(920, 780), {
+    minWidth: 420, minHeight: 420, title: 'Claude (in Theo)', autoHideMenuBar: true,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#262624' : '#faf9f5',
+    webPreferences: { partition: CLAUDE_PARTITION, contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: true },
+  }));
+  claudeWin.setMenuBarVisibility(false);
+  const wc = claudeWin.webContents;
+  const elsewhere = target => { if (/^https?:\/\//i.test(target)) openExternal(target).catch(e => logError('link', e)); };
+  wc.setWindowOpenHandler(({ url: target }) => {
+    if (isClaudePage(target, TEST_HOSTS)) claudeWin.loadURL(target).catch(e => logError('claude', e));
+    else elsewhere(target);
+    return { action: 'deny' };
+  });
+  // Only the page itself is kept on Claude: frames inside it (e.g. the website's bot check) may load
+  // from other addresses as the site needs.
+  const stayOnClaude = (e, target) => {
+    if (e.isMainFrame === false || isClaudePage(target, TEST_HOSTS)) return;
+    e.preventDefault(); elsewhere(target);
+  };
+  wc.on('will-navigate', stayOnClaude);
+  wc.on('will-redirect', stayOnClaude);
+  claudeWin.on('closed', () => { claudeWin = null; });
+  claudeWin.loadURL(url).catch(e => logError('claude', e));
+  return claudeWin;
+}
+
+function saveRecent() {
+  try { fs.writeFileSync(recentPath, JSON.stringify(recent, null, 1)); } catch (e) { logError('recent', e); }
 }
 
 function openMusic() {
@@ -270,19 +319,34 @@ function openMusic() {
 
 const handlers = {
   // ---- Ask Theo
-  'chat:init': () => ({ draft: chatDraft }),
+  'chat:init': () => ({ draft: chatDraft, recent, askIn: settings.askIn }),
   'chat:draft': text => { chatDraft = String(text || '').slice(0, 100000); return true; },
-  // Opens the question in Claude (claude.ai) and copies it, so it can be pasted if it isn't filled in.
+  // Opens the question in Claude (Theo's Claude window or the browser) and copies it, so it can
+  // be pasted if it isn't filled in.
   'chat:ask': async text => {
-    const r = claudeLink(text);
+    const r = claudeLink(text, CLAUDE_BASE);
     if (!r.ok) return r;
     clipboard.writeText(r.text);
-    try { await openExternal(r.url); }
-    catch (e) { logError('ask', e); return { ok: false, message: 'Couldn’t open your browser. Your question is copied: open claude.ai and press Ctrl+V.' }; }
+    recent = remember(recent, r.text);
+    saveRecent();
+    const where = settings.askIn === 'browser' ? 'browser' : 'theo';
+    if (where === 'theo') openClaude(r.url);
+    else {
+      try { await openExternal(r.url); }
+      catch (e) { logError('ask', e); return { ok: false, recent, message: 'Couldn’t open your browser. Your question is copied: open claude.ai and press Ctrl+V.' }; }
+    }
     chatDraft = '';
     cat.setThinking(true);                      // a little "thinking it over" moment as he hands it off
     setTimeout(() => cat.setThinking(false), 3000);
-    return { ok: true, prefilled: r.prefilled };
+    return { ok: true, prefilled: r.prefilled, where, recent };
+  },
+  'chat:where': where => { settings.askIn = where === 'browser' ? 'browser' : 'theo'; saveSettings(); return settings.askIn; },
+  'chat:clear-recent': () => { recent = []; try { fs.rmSync(recentPath, { force: true }); } catch (e) { logError('recent', e); } return recent; },
+  // signs out of Claude in Theo's window (deletes that window's cookies and site data)
+  'claude:sign-out': async () => {
+    if (claudeWin && !claudeWin.isDestroyed()) claudeWin.close();
+    await session.fromPartition(CLAUDE_PARTITION).clearStorageData();
+    return true;
   },
   // ---- Music (the Spotify app on this computer)
   'media:state': () => media.state(),
@@ -398,6 +462,8 @@ async function start() {
   media = createMedia({ dir: path.join(app.getPath('userData'), 'bridge'), log: logError, fake: TEST && process.env.TABBY_MEDIA_MOCK === '1' });
   // Theo 2.0 could store an encrypted API key; Ask Theo no longer uses one, so don't keep it.
   try { fs.rmSync(path.join(app.getPath('userData'), 'ai-key.bin'), { force: true }); } catch (e) { logError('old key', e); }
+  recentPath = path.join(app.getPath('userData'), 'ask-recent.json');
+  try { recent = JSON.parse(fs.readFileSync(recentPath, 'utf8')).reduceRight((l, q) => typeof q === 'string' ? remember(l, q) : l, []); } catch (e) { recent = []; }
   setupIpc();
 
   tray = new Tray(trayIcon());
@@ -413,7 +479,8 @@ async function start() {
       cat, media, opened, clickMenu, handlers,
       menuLabels: () => buildMenu().items.map(i => i.label), // separators appear as ''
       settings: () => settings, hidden: () => hidden,
-      chatWin: () => chatWin, musicWin: () => musicWin,
+      chatWin: () => chatWin, musicWin: () => musicWin, claudeWin: () => claudeWin,
+      recent: () => recent,
       overlaysVisible: () => [...overlays.values()].some(o => !o.win.isDestroyed() && o.win.isVisible()),
     };
   }
