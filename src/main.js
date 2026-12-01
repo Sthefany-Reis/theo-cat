@@ -458,6 +458,7 @@ async function start() {
   if (TEST) {
     global.__theo = {
       cat, ai, keys, media, opened, testPaths, clickMenu, handlers,
+      menuLabels: () => buildMenu().items.map(i => i.label), // separators appear as ''
       settings: () => settings, hidden: () => hidden,
       chatWin: () => chatWin, musicWin: () => musicWin,
       overlaysVisible: () => [...overlays.values()].some(o => !o.win.isDestroyed() && o.win.isVisible()),

@@ -142,3 +142,4 @@ body.card-window { background: transparent; padding: 8px; overflow: hidden; }
 .setup .msg.ok { color: var(--ok); }
 .setup .msg.err { color: var(--danger); }
 .setup ol.steps { padding-left: 18px; margin: 6px 0; }
+.setup a { color: var(--accent); }

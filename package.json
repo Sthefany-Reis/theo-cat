@@ -1,7 +1,7 @@
 {
   "name": "tabby-pet",
   "productName": "Tabby",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "A little cat that lives on your desktop.",
   "main": "src/main.js",
   "private": true,
@@ -9,6 +9,9 @@
   "license": "UNLICENSED",
   "scripts": {
     "start": "electron .",
+    "test": "npm run test:unit && npm run test:e2e",
+    "test:unit": "node --test tests/unit/",
+    "test:e2e": "node tests/e2e.js",
     "dist": "electron-builder --publish never",
     "dist:win": "electron-builder --win --publish never",
     "dist:mac": "electron-builder --mac --publish never"
