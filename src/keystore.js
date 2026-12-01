@@ -1,7 +1,7 @@
 'use strict';
 // The user's own AI provider API key. Nothing is bundled with the app.
 // Stored encrypted with the operating system's protection through Electron's safeStorage
-// (Windows: DPAPI, tied to your Windows login; macOS: Keychain). Never written in plain text.
+// (Windows DPAPI, tied to your Windows login). Never written in plain text.
 
 const fs = require('fs');
 const { safeStorage } = require('electron');

@@ -6,7 +6,7 @@
   <title>Ask Theo</title>
   <link rel="stylesheet" href="ui.css">
 </head>
-<body>
+<body class="chat-window">
   <div class="chat">
     <div class="chat-head">
       <div class="title"><span aria-hidden="true">&#x1F431;</span> Ask Theo <span class="status" id="status" data-t="status"></span></div>
@@ -24,7 +24,7 @@
       </div>
       <ol class="muted steps">
         <li>Create a key at <a href="#" id="consoleLink">console.anthropic.com</a> (API keys).</li>
-        <li>Paste it below. It’s stored encrypted by Windows (or the Mac Keychain), not in plain text.</li>
+        <li>Paste it below. It’s stored encrypted by Windows, not in plain text.</li>
       </ol>
       <label for="key">Anthropic API key</label>
       <input type="password" id="key" data-t="api-key" placeholder="sk-ant-…" autocomplete="off" spellcheck="false">

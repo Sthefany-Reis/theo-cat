@@ -5,10 +5,8 @@
 // powers the volume-key media pop-up) and sends play/pause/next/previous to it. Works with Spotify
 // Free and Premium, because it acts like the keyboard media keys, not like Spotify's Web API.
 // One small PowerShell helper stays open while it's being used, then exits after a minute idle.
-//
-// macOS: asks the Spotify app through AppleScript (macOS asks the user once to allow this).
 
-const { spawn, execFile } = require('child_process');
+const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
@@ -122,28 +120,6 @@ class WindowsMedia {
   stop() { clearTimeout(this.idle); if (this.proc) { try { this.proc.stdin.end(); this.proc.kill(); } catch (e) { /* already gone */ } this.proc = null; } }
 }
 
-class MacMedia {
-  constructor({ log }) { this.log = log || (() => {}); }
-  osa(script) {
-    return new Promise(resolve => execFile('osascript', ['-e', script], { timeout: TIMEOUT_MS }, (err, out) => resolve(err ? { err } : { out: String(out).trim() })));
-  }
-  async state() {
-    const r = await this.osa('if application "Spotify" is running then\n tell application "Spotify"\n  set s to player state as string\n  if s is "stopped" then return "stopped"\n  return s & linefeed & (name of current track) & linefeed & (artist of current track) & linefeed & (album of current track) & linefeed & (spotify url of current track)\n end tell\nelse\n return "not-running"\nend if');
-    if (r.err) return { ok: false, code: 'unavailable', message: /not allowed|-1743/i.test(String(r.err)) ? 'Allow Tabby to control Spotify in System Settings → Privacy & Security → Automation.' : 'Couldn’t ask Spotify what’s playing.' };
-    if (r.out === 'not-running') return { ok: true, running: false, active: false };
-    if (r.out === 'stopped') return { ok: true, running: true, active: false };
-    const [s, title, artist, album, uri] = r.out.split('\n');
-    return { ok: true, running: true, active: !!title, playing: s === 'playing', title, artist, album, uri, canNext: true, canPrev: true, canToggle: true };
-  }
-  async control(action) {
-    const cmd = { toggle: 'playpause', play: 'play', pause: 'pause', next: 'next track', previous: 'previous track' }[action];
-    if (!cmd) return { ok: false, code: 'error', message: 'Unknown control.' };
-    const r = await this.osa(`if application "Spotify" is running then tell application "Spotify" to ${cmd}`);
-    return r.err ? { ok: false, code: 'refused', message: 'Spotify didn’t accept that right now. Try it in the Spotify app.' } : { ok: true };
-  }
-  stop() {}
-}
-
 // Test double: the end-to-end tests drive this instead of the real Spotify app.
 class FakeMedia {
   constructor() {
@@ -170,8 +146,7 @@ class UnsupportedMedia {
 function createMedia({ dir, log, fake }) {
   if (fake) return new FakeMedia();
   if (process.platform === 'win32') return new WindowsMedia({ dir, log });
-  if (process.platform === 'darwin') return new MacMedia({ log });
-  return new UnsupportedMedia();
+  return new UnsupportedMedia(); // Theo is Windows-only
 }
 
 // A shareable line + link for the current song. Windows doesn't expose the track's Spotify link,

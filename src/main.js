@@ -1,9 +1,9 @@
 'use strict';
-// Theo - a little cat that lives on your desktop (Windows + macOS), with Spotify controls and
+// Theo - a little cat that lives on your Windows desktop, with Spotify controls and
 // "Ask Theo", a general-purpose AI assistant (Claude, using your own API key).
 //
 // Architecture: one transparent, always-on-top, click-through overlay window per monitor, covering
-// that monitor's work area (everything except the taskbar / Dock / menu bar). The cat's brain runs
+// that monitor's work area (everything except the taskbar). The cat's brain runs
 // here in the main process; each overlay just draws the state it is sent. Click-through is switched
 // off only while the cursor is over the cat's body, so the rest of the screen stays fully usable.
 // The Music card and the Ask Theo chat are ordinary windows opened next to the cat; all AI calls
@@ -19,7 +19,6 @@ const { KeyStore } = require('./keystore');
 const { AskTheo } = require('./ai');
 const { prepareFile } = require('./attachments');
 
-const isMac = process.platform === 'darwin';
 const SIZES = { Small: 0.42, Medium: 0.58, Large: 0.8 };
 const TEST = process.env.TABBY_TEST === '1';
 
@@ -46,7 +45,6 @@ if (process.platform === 'win32') app.disableHardwareAcceleration();
 if (!app.requestSingleInstanceLock()) {
   app.quit(); // only one cat at a time
 } else {
-  if (isMac && app.dock) app.dock.hide(); // no Dock icon: Theo lives in the menu bar
   app.whenReady().then(start);
   app.on('window-all-closed', () => { /* keep running from the tray */ });
   app.on('will-quit', () => { if (media) media.stop(); });
@@ -66,7 +64,7 @@ process.on('unhandledRejection', e => logError('main', e));
 // ---------------------------------------------------------------- settings
 // Unknown keys (e.g. from Tabby 1.1) are kept as they are, so older data is never lost.
 function loadSettings() {
-  const defaults = { size: 'Medium', coat: '', chase: true, overFullscreen: false };
+  const defaults = { size: 'Medium', coat: '', chase: true };
   try { return Object.assign(defaults, JSON.parse(fs.readFileSync(settingsPath, 'utf8'))); }
   catch (e) { return defaults; }
 }
@@ -127,8 +125,7 @@ function createOverlay(display) {
     },
   });
   win.setIgnoreMouseEvents(true, { forward: true });
-  win.setAlwaysOnTop(true, isMac ? 'floating' : 'screen-saver');
-  if (isMac) win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: settings.overFullscreen, skipTransformProcessType: true });
+  win.setAlwaysOnTop(true, 'screen-saver');
 
   const o = { win, area, ready: false, ignoring: true, drawing: false };
   win.webContents.on('console-message', (e) => {
@@ -246,7 +243,7 @@ function openChat() {
   const bounds = chatBounds || besideCat(440, 600);
   chatWin = new BrowserWindow(Object.assign({}, bounds, {
     minWidth: 340, minHeight: 380, frame: false, resizable: true, show: false,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#2a231e' : '#fffaf4',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#111827' : '#f7f9fc', // matches the chat's blue theme
     title: 'Ask Theo', fullscreenable: false,
     webPreferences: uiPrefs(),
   }));
@@ -266,7 +263,7 @@ function openMusic() {
     show: false, title: 'Music',
     webPreferences: uiPrefs(),
   }));
-  musicWin.setAlwaysOnTop(true, isMac ? 'pop-up-menu' : 'screen-saver');
+  musicWin.setAlwaysOnTop(true, 'screen-saver');
   guard(musicWin, 'music');
   musicWin.once('ready-to-show', () => { musicWin.show(); musicWin.moveTop(); });
   musicWin.on('closed', () => { musicWin = null; });
@@ -340,7 +337,7 @@ function setupIpc() {
 
 // ---------------------------------------------------------------- tray + menu
 function trayIcon() {
-  return faceIcon(sheet, isMac ? 18 : 32);
+  return faceIcon(sheet, 32);
 }
 
 function buildMenu() {
@@ -373,14 +370,9 @@ function buildMenu() {
     { label: 'Size', submenu: Object.keys(SIZES).map(n => ({ label: n, type: 'radio', checked: settings.size === n,
       click: () => { settings.size = n; cat.setScale(SIZES[n]); saveSettings(); } })) },
   );
-  if (isMac) template.push({ label: 'Show over fullscreen apps', type: 'checkbox', checked: settings.overFullscreen,
-    click: (item) => {
-      settings.overFullscreen = item.checked; saveSettings();
-      for (const o of overlays.values()) o.win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: item.checked, skipTransformProcessType: true });
-    } });
   template.push(
     { label: 'Hide Theo', type: 'checkbox', checked: hidden, click: (item) => setHidden(item.checked) },
-    { label: isMac ? 'Open at login' : 'Start with Windows', type: 'checkbox', checked: login.openAtLogin,
+    { label: 'Start with Windows', type: 'checkbox', checked: login.openAtLogin,
       click: (item) => app.setLoginItemSettings({
         openAtLogin: item.checked,
         // the Windows "portable" build runs from a temp folder; point at the real .exe instead
