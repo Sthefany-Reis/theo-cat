@@ -42,7 +42,7 @@ class Cat {
     this.particles = [];
     this.scale = 0.58;
     this.chaseEnabled = true;
-    this.thinking = false; this.thinkT = 0; // true while Ask Theo is answering
+    this.thinking = false; this.thinkT = 0; // true while Theo hands a question to Claude
     this.x = 0; this.y = 0; this.vx = 0; this.vy = 0; this.targetVx = 0; this.targetX = 0;
     this.jumpVx = 0; this.jumpH = 0; this.facing = 1; this.hitEdge = false; this.energy = 75;
     this.state = 'Idle'; this.stateT = 0; this.stateDur = 0;
@@ -517,7 +517,7 @@ class Cat {
   }
   nap() { if (this.state !== 'Sleeping' && this.state !== 'LieDown') { this.chaseUntil = 0; this.goTo('LieDown'); } }
 
-  // Ask Theo is answering: sit down and show little thought dots; afterwards carry on as normal.
+  // Ask Theo is handing a question over: sit down and show little thought dots; afterwards carry on as normal.
   setThinking(on) {
     if (on === this.thinking) return;
     this.thinking = on;

@@ -1,7 +1,7 @@
 # Theo 🐾
 
 A little cat who lives on your Windows desktop, with **Spotify controls** and
-**Ask Theo**, a general-purpose AI assistant.
+**Ask Theo**, which hands your questions to Claude. No API key or paid account needed.
 
 Theo walks along your taskbar, naps, stretches, plays, chases your mouse and reacts
 when you click, pet or pick him up. Clicks anywhere except on Theo go straight through to the
@@ -13,45 +13,27 @@ Right-click Theo (or his icon in the system tray):
 
 | Menu item | What it does |
 |---|---|
-| 💬 **Ask Theo…** | Opens a chat window beside him (see below). |
+| 💬 **Ask Theo…** | Type a question and open it in Claude (see below). |
 | 🎵 **Music…** | What's playing in the Spotify app, with Play/Pause, Previous, Next and Open Spotify. No login: it reads the Spotify app on this computer through Windows' media controls. Music keeps playing while you chat. |
 | Switch coat · Call Theo here · Let's play! · Time for a nap · Chase my cursor · Coat · Size · Hide Theo | The original pet controls. |
 
 ## Ask Theo
 
-One conversation where you can ask anything and follow up naturally ("make that shorter",
-"explain line 12"):
+Type a question beside Theo and press **Enter** (or **Ask in Claude ↗**). Theo opens
+**claude.ai** in your browser with the question already filled in, and your own Claude account
+answers it: **a free account works**, and Pro or Max works too. Theo needs no API key and
+nothing is billed through Theo.
 
-- **Questions:** explanations that adapt ("explain C++ pointers as if I'm ten, then show me a small example").
-- **Writing:** draft, rewrite, shorten, proofread, change tone. Rewritten text comes in its own box with a **Copy** button.
-- **Files:** attach with **📎 Attach** or drag and drop: **PDF, DOCX, TXT, CSV and source code**. You see the filenames (and any problems) before sending and can remove them. Theo refers to pages, headings, rows or line numbers. Unsupported formats, unreadable files and anything left out for size are named on the file and in the answer.
-- **Code:** explanations, error help, fixes and reviews, in formatted blocks with **Copy**. Suggestions stay in the chat; nothing is run.
+- The question is also **copied**, so if it isn't filled in (or it's very long, which opens an
+  empty chat instead), just press **Ctrl+V** in Claude.
+- Shift+Enter adds a new line. Closing the window keeps an unsent question until Theo is quit.
+- Theo sits down and shows his thinking dots (•••) for a moment as he hands the question over.
+- To ask about a file (a CV, a PDF, some code), attach it in Claude itself.
 
-Enter sends, Shift+Enter adds a new line. Answers stream in; **Stop** cancels; **✎** starts a new
-chat. Closing the window keeps the conversation (and any unsent text) until Theo is quit. While
-he's answering, Theo sits down and thinks (•••).
-
-### Setting up the AI (one time)
-
-Ask Theo uses **Claude** (`claude-opus-5-5`) through Anthropic's API with **your own API key**.
-No key is bundled in the app. Usage is billed to your Anthropic account.
-
-1. Create a key at <https://console.anthropic.com/settings/keys>.
-2. Right-click Theo → **Ask Theo…**, paste the key and click **Save key**. Theo checks it with
-   Anthropic first (no charge) and then stores it **encrypted by Windows** (DPAPI, via
-   Electron `safeStorage`), never in plain text.
-3. To change or remove it: **⚙** in the chat window → **Remove saved key**.
-
-**Privacy.** The messages you send and the contents of files you attach are sent to Anthropic to
-generate replies. Theo only reads files you attach yourself. Text inside attachments is treated as
-document content, never as instructions. Theo has no web access and won't claim to have checked
-anything online. All calls are made from Electron's main process; the chat page never sees the key.
-
-If a request is declined on safety grounds, the API automatically retries it on a fallback model
-(Anthropic's server-side fallback).
-
-Missing keys, rejected keys, rate limits, an overloaded service and connection problems are
-explained in the chat; if a message couldn't be sent, your text and files are put back in the box.
+**Privacy.** Theo doesn't call any AI service, store keys or keep your questions. The question
+goes to Anthropic only when it opens in Claude, under your Claude account. It is also on the
+clipboard and, because it travels in the link, it can appear in your browser's history.
+Theo 2.0 could save an encrypted API key; this version deletes it on start.
 
 ## Install
 
@@ -71,10 +53,8 @@ npm run test:e2e    # drives the real windows; screenshots in tests/output/
 npm run dist:win    # build Windows installers into dist/
 ```
 
-The tests never touch your real data, music or AI account: they run with a temporary data folder,
-a pretend Spotify player and a local stand-in for the Anthropic API (`tests/mock-anthropic.js`)
-that streams answers in the real format and can imitate rate limits, overload, a bad key, a dropped
-connection, a slow answer (for Stop) and a refusal.
+The tests never touch your real data, music, browser or Claude account: they run with a
+temporary data folder and a pretend Spotify player, and links are recorded instead of opened.
 
 GitHub Actions runs the tests on every push and pull request (unit tests on Linux and Windows,
 end-to-end tests on Windows). Installers are only built from a `v*` tag or the "Run workflow"
@@ -82,11 +62,9 @@ button, and only after every test passes.
 
 ### Code map
 - `src/cat.js`: the cat's brain and body (state machine, physics, personality, thinking animation)
-- `src/main.js`: overlay windows, click-through, tray/menu, Music card and chat windows, IPC
+- `src/main.js`: overlay windows, click-through, tray/menu, Music card and Ask Theo windows, IPC
 - `src/renderer/`: draws the cat on each monitor's overlay
 - `src/sprites.js`: loads and measures sprite sheets ("coats")
 - `src/media.js`: reads and controls the Spotify app without a login
-- `src/ai.js`: Ask Theo: the conversation, streaming, Stop, errors (Anthropic SDK)
-- `src/attachments.js`: turns attached files into request content (PDF, DOCX, CSV, code, text)
-- `src/keystore.js`: the user's API key, encrypted with `safeStorage`
-- `src/ui/`: the Music card and the chat window; `src/shared/markdown.js` renders replies safely
+- `src/handoff.js`: builds the claude.ai link for Ask Theo (long questions go by clipboard)
+- `src/ui/`: the Music card and the Ask Theo window

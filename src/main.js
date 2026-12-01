@@ -1,13 +1,13 @@
 'use strict';
 // Theo - a little cat that lives on your Windows desktop, with Spotify controls and
-// "Ask Theo", a general-purpose AI assistant (Claude, using your own API key).
+// "Ask Theo", which hands your questions to Claude on claude.ai (your own free or paid account).
 //
 // Architecture: one transparent, always-on-top, click-through overlay window per monitor, covering
 // that monitor's work area (everything except the taskbar). The cat's brain runs
 // here in the main process; each overlay just draws the state it is sent. Click-through is switched
 // off only while the cursor is over the cat's body, so the rest of the screen stays fully usable.
-// The Music card and the Ask Theo chat are ordinary windows opened next to the cat; all AI calls
-// and the API key stay in this process.
+// The Music card and Ask Theo are ordinary windows opened next to the cat. Theo itself never calls
+// an AI service and stores no keys.
 
 const { app, BrowserWindow, screen, Tray, Menu, ipcMain, shell, dialog, clipboard, nativeTheme } = require('electron');
 const path = require('path');
@@ -15,14 +15,12 @@ const fs = require('fs');
 const { findSheets, loadSheet, sheetForRenderer, faceIcon, coatName } = require('./sprites');
 const { Cat } = require('./cat');
 const { createMedia } = require('./media');
-const { KeyStore } = require('./keystore');
-const { AskTheo } = require('./ai');
-const { prepareFile } = require('./attachments');
+const { claudeLink } = require('./handoff');
 
 const SIZES = { Small: 0.42, Medium: 0.58, Large: 0.8 };
 const TEST = process.env.TABBY_TEST === '1';
 
-// Tests use their own data folder, a pretend Spotify and a local stand-in for the AI provider.
+// Tests use their own data folder and a pretend Spotify.
 if (TEST && process.env.TABBY_USER_DATA) app.setPath('userData', process.env.TABBY_USER_DATA);
 
 let settings, settingsPath, userCoatsDir, bundledCoatsDir;
@@ -30,13 +28,12 @@ let sheet = null;
 let cat = null;
 let tray = null;
 let hidden = false;
-let media = null, keys = null, ai = null;
+let media = null;
 let chatWin = null, musicWin = null;
 let chatBounds = null;   // where the user left the chat window (this session)
-let chatDraft = '';      // unsent text, kept if the chat window is closed and reopened
+let chatDraft = '';      // unsent question, kept if the window is closed and reopened
 const overlays = new Map(); // displayId -> { win, area, ready, ignoring, drawing }
 const opened = [];          // test mode: links that would have been opened
-const testPaths = {};       // test mode: files a dialog would have returned
 
 // On Windows, a full-screen transparent window composited on the GPU costs ~2x the memory and
 // more CPU than simply drawing one small sprite in software (measured: ~730 MB/17% vs ~400 MB/10%).
@@ -240,9 +237,9 @@ function guard(win, name) {
 
 function openChat() {
   if (chatWin && !chatWin.isDestroyed()) { chatWin.show(); chatWin.focus(); return chatWin; }
-  const bounds = chatBounds || besideCat(440, 600);
+  const bounds = chatBounds || besideCat(420, 500);
   chatWin = new BrowserWindow(Object.assign({}, bounds, {
-    minWidth: 340, minHeight: 380, frame: false, resizable: true, show: false,
+    minWidth: 320, minHeight: 340, frame: false, resizable: true, show: false,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#111827' : '#f7f9fc', // matches the chat's blue theme
     title: 'Ask Theo', fullscreenable: false,
     webPreferences: uiPrefs(),
@@ -271,54 +268,27 @@ function openMusic() {
   return musicWin;
 }
 
-function toChat(channel, payload) {
-  if (chatWin && !chatWin.isDestroyed()) chatWin.webContents.send(channel, payload);
-}
-
-const ATTACH_FILTERS = [
-  { name: 'Documents and code', extensions: ['pdf', 'docx', 'txt', 'md', 'csv', 'tsv', 'js', 'ts', 'jsx', 'tsx', 'py', 'java', 'c', 'h', 'cpp', 'hpp', 'cs', 'go', 'rs', 'rb', 'php', 'swift', 'kt', 'sql', 'sh', 'ps1', 'html', 'css', 'json', 'xml', 'yaml', 'yml'] },
-  { name: 'All files', extensions: ['*'] },
-];
-
 const handlers = {
   // ---- Ask Theo
-  'chat:init': () => ({ hasKey: keys.hasKey, messages: ai.view(), busy: ai.busy, draft: chatDraft, pending: [...ai.pending.values()].map(a => ({ id: a.id, name: a.name, kind: a.kind, notes: a.notes, error: a.error })) }),
-  'chat:send': p => ai.send(p || {}),
-  'chat:stop': () => ai.stop(),
-  'chat:new': () => { ai.newChat(); return true; },
+  'chat:init': () => ({ draft: chatDraft }),
   'chat:draft': text => { chatDraft = String(text || '').slice(0, 100000); return true; },
-  'chat:pick': async (_p, wc) => {
-    let files;
-    if (TEST) files = testPaths.pick || [];
-    else {
-      const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(wc), { title: 'Attach files for Theo', properties: ['openFile', 'multiSelections'], filters: ATTACH_FILTERS });
-      if (r.canceled) return [];
-      files = r.filePaths;
-    }
-    return ai.addAttachments(files.map(prepareFile));
+  // Opens the question in Claude (claude.ai) and copies it, so it can be pasted if it isn't filled in.
+  'chat:ask': async text => {
+    const r = claudeLink(text);
+    if (!r.ok) return r;
+    clipboard.writeText(r.text);
+    try { await openExternal(r.url); }
+    catch (e) { logError('ask', e); return { ok: false, message: 'Couldn’t open your browser. Your question is copied: open claude.ai and press Ctrl+V.' }; }
+    chatDraft = '';
+    cat.setThinking(true);                      // a little "thinking it over" moment as he hands it off
+    setTimeout(() => cat.setThinking(false), 3000);
+    return { ok: true, prefilled: r.prefilled };
   },
-  // files dropped onto the chat window (the page sends the paths of exactly what was dropped)
-  'chat:attach': p => ai.addAttachments(((p && p.paths) || []).slice(0, 20).map(prepareFile)),
-  'chat:remove': id => { ai.removeAttachment(id); return true; },
-  'ai:set-key': async key => {
-    const k = String(key || '').trim();
-    if (!k) return { ok: false, message: 'Paste your API key first.' };
-    const v = await ai.validateKey(k);
-    if (!v.ok) return v;
-    await keys.save(k);
-    return { ok: true };
-  },
-  'ai:clear-key': () => { keys.clear(); return true; },
   // ---- Music (the Spotify app on this computer)
   'media:state': () => media.state(),
   'media:control': action => media.control(action),
   'media:open': () => openSpotify(),
   // ---- shared
-  'clipboard:write': async text => { await clipboard.writeText(String(text || '')); return true; },
-  'open-link': url => {
-    if (!/^https?:\/\//i.test(String(url || ''))) return { ok: false };
-    return openExternal(String(url)).then(() => ({ ok: true }));
-  },
   'window:close': (_p, wc) => { const w = BrowserWindow.fromWebContents(wc); if (w) w.close(); return true; },
 };
 
@@ -424,19 +394,10 @@ async function start() {
 
   for (const ev of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(ev, syncOverlays);
 
-  // Spotify (no login) and Ask Theo
+  // Spotify (no login)
   media = createMedia({ dir: path.join(app.getPath('userData'), 'bridge'), log: logError, fake: TEST && process.env.TABBY_MEDIA_MOCK === '1' });
-  keys = new KeyStore(path.join(app.getPath('userData'), 'ai-key.bin'));
-  await keys.load();
-  ai = new AskTheo({
-    keys, log: logError,
-    baseURL: TEST ? process.env.TABBY_AI_BASE_URL : undefined,
-    emit: (ev, p) => {
-      if (ev === 'busy') { cat.setThinking(!!p); toChat('chat:busy', !!p); }
-      else if (ev === 'update') toChat('chat:update', ai.view());
-      else if (ev === 'delta') toChat('chat:delta', p);
-    },
-  });
+  // Theo 2.0 could store an encrypted API key; Ask Theo no longer uses one, so don't keep it.
+  try { fs.rmSync(path.join(app.getPath('userData'), 'ai-key.bin'), { force: true }); } catch (e) { logError('old key', e); }
   setupIpc();
 
   tray = new Tray(trayIcon());
@@ -449,7 +410,7 @@ async function start() {
 
   if (TEST) {
     global.__theo = {
-      cat, ai, keys, media, opened, testPaths, clickMenu, handlers,
+      cat, media, opened, clickMenu, handlers,
       menuLabels: () => buildMenu().items.map(i => i.label), // separators appear as ''
       settings: () => settings, hidden: () => hidden,
       chatWin: () => chatWin, musicWin: () => musicWin,
