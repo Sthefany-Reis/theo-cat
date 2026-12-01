@@ -30,6 +30,8 @@ function check(cond, label) {
   results.push((cond ? 'PASS ' : 'FAIL ') + label);
   console.log((cond ? '  ✓ ' : '  ✗ ') + label);
   cond ? passed++ : failed++;
+  // on GitHub Actions, also report a failure as an annotation (visible on the run page and API)
+  if (!cond && process.env.GITHUB_ACTIONS) console.log(`::error title=E2E check failed::${label.replace(/\r?\n/g, ' ')}`);
   return cond;
 }
 async function waitFor(fn, ms = 8000, label = 'condition') {
@@ -163,11 +165,16 @@ async function chatFlow() {
   mock.state.mode = 'slow';
   const p = ask(app, cp, 'Explain C++ pointers as if I’m ten, then show me a small example.');
   await waitFor(async () => (await main(app, () => global.__theo.ai.busy)), 4000, 'busy');
-  busySeen.push(await main(app, () => global.__theo.cat.thinking), await main(app, () => global.__theo.cat.state));
+  busySeen.push(await main(app, () => global.__theo.cat.thinking));
   check(await cp.isVisible('[data-t=stop]'), 'while answering, Stop is shown');
   await p;
   mock.state.mode = 'ok';
-  check(busySeen[0] === true && ['SitDown', 'Sitting', 'Airborne', 'Land'].includes(busySeen[1]), `Theo shows his thinking animation while answering (${busySeen[1]})`);
+  check(busySeen[0] === true, 'Theo shows his thinking animation while answering');
+  // Where he is when the answer starts depends on timing (he may still be dropping in and do his
+  // first-landing stretch), so check the outcome instead: while thinking he ends up sat down.
+  await main(app, () => global.__theo.cat.setThinking(true));
+  await checkWait(() => main(app, () => ['SitDown', 'Sitting'].includes(global.__theo.cat.state)), '…he sits down to think', 8000);
+  await main(app, () => global.__theo.cat.setThinking(false));
   check(!(await main(app, () => global.__theo.cat.thinking)), '…and stops when the answer is done');
   check((await lastAnswer(cp).locator('[data-t=codeblock] pre').textContent()).includes('int* note = &toy;'), 'the answer streams in with a formatted code block');
   const req1 = mock.state.requests.at(-1).body;
@@ -180,19 +187,15 @@ async function chatFlow() {
   // --- copy a code block
   const clipBefore = await main(app, ({ clipboard }) => clipboard.readText());
   await cp.locator('[data-t=msg-assistant]').first().locator('[data-t=copy-code]').click();
-  await sleep(200);
-  const copiedCode = await main(app, ({ clipboard }) => clipboard.readText());
-  check(copiedCode === 'int toy = 7;\nint* note = &toy;   // the note\nstd::cout << *note; // open the locker: 7', 'Copy on a code block copies exactly the code');
+  await checkWait(async () => (await main(app, ({ clipboard }) => clipboard.readText())) === 'int toy = 7;\nint* note = &toy;   // the note\nstd::cout << *note; // open the locker: 7', 'Copy on a code block copies exactly the code', 3000);
 
   // --- writing revision
   mock.state.reply = 'Here you go:\n\n```text\nDear Hiring Team,\nI love building things that help people.\n```\n\n49 words.';
   await ask(app, cp, 'Make this cover letter sound more like me and keep it under 150 words: Dear Sir or Madam, I am writing to apply...');
   await lastAnswer(cp).locator('[data-t=copy-code]').click();
-  await sleep(200);
-  check((await main(app, ({ clipboard }) => clipboard.readText())) === 'Dear Hiring Team,\nI love building things that help people.', 'a rewritten text can be copied in one click');
+  await checkWait(async () => (await main(app, ({ clipboard }) => clipboard.readText())) === 'Dear Hiring Team,\nI love building things that help people.', 'a rewritten text can be copied in one click', 3000);
   await lastAnswer(cp).locator('.tools [data-t=copy]').click();
-  await sleep(200);
-  check((await main(app, ({ clipboard }) => clipboard.readText())).startsWith('Here you go:'), 'Copy under an answer copies the whole answer');
+  await checkWait(async () => (await main(app, ({ clipboard }) => clipboard.readText())).startsWith('Here you go:'), 'Copy under an answer copies the whole answer', 3000);
   await main(app, ({ clipboard }, t) => clipboard.writeText(t), clipBefore);
 
   // --- Shift+Enter makes a new line, Enter sends
@@ -318,6 +321,7 @@ async function chatFlow() {
       failed++;
       console.error(`\nERROR in ${flow.name}:`, e.stack || e);
       results.push(`ERROR ${flow.name}: ${e.message || e}`);
+      if (process.env.GITHUB_ACTIONS) console.log(`::error title=E2E flow crashed::${flow.name}: ${String(e.message || e).replace(/\r?\n/g, ' ')}`);
       for (const a of [...live]) await a.close().catch(() => {});
     }
   }
