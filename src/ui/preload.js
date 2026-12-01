@@ -1,7 +1,11 @@
 'use strict';
-// Bridge for Theo's windows (Music, Ask Theo). Pages can only call the "theo" channel; no Node access.
+// Bridge for Theo's windows (Music, Ask Theo, How to use Theo). Pages can only call the "theo"
+// channel and listen to the few events below; no Node access.
 const { contextBridge, ipcRenderer } = require('electron');
+
+const EVENTS = ['chat:mode', 'chat:hint'];
 
 contextBridge.exposeInMainWorld('theo', {
   invoke: (channel, payload) => ipcRenderer.invoke('theo', channel, payload),
+  on: (event, cb) => { if (EVENTS.includes(event)) ipcRenderer.on(event, (_e, d) => cb(d)); },
 });

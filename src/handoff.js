@@ -1,17 +1,18 @@
 'use strict';
-// Ask Theo hands your question to an AI assistant's own website (Claude on claude.ai, or ChatGPT
-// on chatgpt.com), where your own account (free or paid) answers it, either in Theo's own window
-// or in your browser. Theo itself never calls an AI service, so it needs no API key and nothing is
-// billed through Theo.
+// Ask Theo hands your question to Claude (claude.ai) or Gemini (gemini.google.com), where your own
+// account answers it (free works), either right in the Ask Theo window or in your browser. Theo itself never
+// calls an AI service, so it needs no API key and nothing is billed through Theo.
 
 const ASSISTANTS = {
   claude: {
     name: 'Claude', company: 'Anthropic', newChat: 'https://claude.ai/new',
-    hosts: ['claude.ai', 'anthropic.com'],             // pages allowed inside Theo's Claude window
+    hosts: ['claude.ai', 'anthropic.com'],             // pages allowed inside Ask Theo
+    prefill: true,                                     // reads the question from ?q=
   },
-  chatgpt: {
-    name: 'ChatGPT', company: 'OpenAI', newChat: 'https://chatgpt.com/',
-    hosts: ['chatgpt.com', 'openai.com'],               // pages allowed inside Theo's ChatGPT window
+  gemini: {
+    name: 'Gemini', company: 'Google', newChat: 'https://gemini.google.com/app',
+    hosts: ['gemini.google.com', 'consent.google.com'], // Gemini itself, and Google's cookie choices page
+    prefill: false,                                    // Theo pastes the question into its box instead
   },
 };
 const assistantId = id => (ASSISTANTS[id] ? id : 'claude');
@@ -56,9 +57,8 @@ function isAssistantPage(id, url, extraHosts = []) {
 }
 const isClaudePage = (url, extraHosts) => isAssistantPage('claude', url, extraHosts);
 
-// Third-party sign-in pages the sites may send you to. Apple's and Microsoft's work inside Theo's
-// window; Google refuses to sign in inside other apps' windows, so Theo explains and offers email
-// or the browser instead.
+// Third-party sign-in pages Claude may send you to. Apple's and Microsoft's work inside Ask Theo;
+// Google refuses to sign in inside apps, so Theo points you to email sign-in instead.
 const APPLE_SIGN_IN = ['appleid.apple.com', 'idmsa.apple.com'];
 const MICROSOFT_SIGN_IN = ['login.live.com', 'login.microsoftonline.com', 'account.live.com'];
 function signInPage(url) {

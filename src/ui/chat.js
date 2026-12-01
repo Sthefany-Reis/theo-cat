@@ -1,10 +1,11 @@
 'use strict';
-// Ask Theo: type a question, and Theo opens it in Claude or ChatGPT (in Theo's window or the
-// browser) for your own account to answer. Recent questions are listed so they can be asked again.
+// Ask Theo: type a question, and Claude or Gemini answers it with your own account, right in this
+// window under Theo's bar (the real site, shown by the main process) or in the browser.
+// Recent questions can be asked again.
 const $ = id => document.getElementById(id);
 const call = (channel, payload) => window.theo.invoke(channel, payload);
 const input = $('input'), askBtn = $('ask'), msg = $('msg');
-const NAMES = { claude: ['Claude', 'Anthropic'], chatgpt: ['ChatGPT', 'OpenAI'] };
+const NAMES = { claude: ['Claude', 'Anthropic'], gemini: ['Gemini', 'Google'] };
 
 function show(text, kind) {
   msg.textContent = text;
@@ -34,6 +35,24 @@ function showRecent(list) {
   $('recentBox').classList.toggle('hide', !(list && list.length));
 }
 
+// ---- the two views: the question box ("ask"), or Claude's page under the bar ("site")
+const bar = $('bar');
+function reportBar() { call('chat:layout', Math.ceil(bar.getBoundingClientRect().height)); }
+new ResizeObserver(reportBar).observe(bar);
+function setMode(mode) {
+  document.body.classList.toggle('site', mode === 'site');
+  if (mode !== 'site') hint(null);
+  reportBar();
+  if (mode === 'ask') input.focus();
+}
+function hint(text) {
+  $('hint').textContent = text || '';
+  $('hint').classList.toggle('hide', !text);
+  reportBar();
+}
+window.theo.on('chat:mode', setMode);
+window.theo.on('chat:hint', hint);
+
 input.addEventListener('input', () => { refresh(); saveDraftSoon(); });
 
 async function ask() {
@@ -45,10 +64,11 @@ async function ask() {
   input.value = '';
   refresh();
   const name = r.assistant || 'Claude';
-  const where = r.where === 'browser' ? 'your browser' : `Theo’s ${name} window`;
+  if (r.where === 'theo') { show(''); msg.classList.add('hide'); return; }   // the answer shows right here
   show(r.prefilled
-    ? `Opened in ${where}. If your question isn’t there, press Ctrl+V to paste it.`
-    : `That’s a long one, so ${name} opened empty in ${where}. Press Ctrl+V to paste your question.`);
+    ? `Opened ${name} in your browser. If your question isn’t there, press Ctrl+V to paste it.`
+    : name === 'Gemini' ? 'Opened Gemini in your browser. Your question is copied: click its box and press Ctrl+V.'
+    : `That’s a long one, so ${name} opened empty in your browser. Press Ctrl+V to paste your question.`);
 }
 
 askBtn.onclick = ask;
@@ -59,24 +79,28 @@ for (const radio of document.querySelectorAll('input[name=where]')) {
   radio.addEventListener('change', () => { if (radio.checked) call('chat:where', radio.value); });
 }
 $('clearRecent').onclick = async () => showRecent(await call('chat:clear-recent'));
-$('signOut').onclick = async () => { await call('ai:sign-out'); show('Signed out of Claude and ChatGPT in Theo’s windows.'); };
+$('signOut').onclick = async () => { await call('ai:sign-out'); setMode('ask'); show('Signed out of Claude in Theo.'); };
+$('newQ').onclick = async () => { await call('chat:new-question'); setMode('ask'); };
+$('siteBrowser').onclick = () => call('chat:site-in-browser');
+
 function showAssistant(id) {
   id = NAMES[id] ? id : 'claude';
   document.querySelector(`input[name=assistant][value=${id}]`).checked = true;
-  askBtn.textContent = `Ask in ${NAMES[id][0]} ↗`;
+  askBtn.textContent = 'Ask ' + NAMES[id][0];
   $('company').textContent = NAMES[id][1];
+  $('signInClaude').classList.toggle('hide', id !== 'claude');
+  $('signInGemini').classList.toggle('hide', id !== 'gemini');
 }
 for (const radio of document.querySelectorAll('input[name=assistant]')) {
   radio.addEventListener('change', () => { if (radio.checked) { showAssistant(radio.value); call('chat:assistant', radio.value); } });
 }
+
 $('close').onclick = () => call('window:close');
 addEventListener('keydown', e => { if (e.key === 'Escape') call('window:close'); });
 
 function showWhere(askIn) {
   document.querySelector(`input[name=where][value=${askIn === 'browser' ? 'browser' : 'theo'}]`).checked = true;
 }
-// the choice can change elsewhere (e.g. "Open Claude in my browser" after Google sign-in)
-addEventListener('focus', async () => { const s = await call('chat:init'); if (s) showWhere(s.askIn); });
 
 call('chat:init').then(s => {
   s = s || {};
@@ -84,6 +108,6 @@ call('chat:init').then(s => {
   showWhere(s.askIn);
   showAssistant(s.assistant);
   showRecent(s.recent);
+  setMode(s.mode || 'ask');
   refresh();
-  input.focus();
 });

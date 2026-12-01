@@ -1,6 +1,6 @@
 'use strict';
 // Theo - a little cat that lives on your Windows desktop, with Spotify controls and
-// "Ask Theo", which hands your questions to Claude or ChatGPT (your own free or paid account).
+// "Ask Theo", which hands your questions to Claude or Gemini (your own free or paid account).
 //
 // Architecture: one transparent, always-on-top, click-through overlay window per monitor, covering
 // that monitor's work area (everything except the taskbar). The cat's brain runs
@@ -9,7 +9,7 @@
 // The Music card and Ask Theo are ordinary windows opened next to the cat. Theo itself never calls
 // an AI service and stores no keys.
 
-const { app, BrowserWindow, screen, Tray, Menu, ipcMain, shell, dialog, clipboard, nativeTheme, session } = require('electron');
+const { app, BrowserWindow, screen, Tray, Menu, ipcMain, shell, dialog, clipboard, nativeTheme, session, WebContentsView } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { findSheets, loadSheet, sheetForRenderer, faceIcon, coatName } = require('./sprites');
@@ -22,17 +22,17 @@ const { ASSISTANTS, assistantId, askLink, remember, isAssistantPage, signInPage 
 const SIZES = { Small: 0.42, Medium: 0.58, Large: 0.8 };
 const TEST = process.env.THEO_TEST === '1';
 
-// Tests use their own data folder, a pretend Spotify and local stand-in pages for claude.ai and chatgpt.com.
+// Tests use their own data folder, a pretend Spotify and local stand-in pages for claude.ai and Gemini.
 if (TEST && process.env.THEO_USER_DATA) app.setPath('userData', process.env.THEO_USER_DATA);
 // The app was called "Tabby": bring its settings, coats and Claude sign-in over on the first start.
 if (!TEST) migrateUserData(path.join(app.getPath('appData'), 'Tabby'), app.getPath('userData'));
 const BASES = {
   claude: (TEST && process.env.THEO_CLAUDE_URL) || ASSISTANTS.claude.newChat,
-  chatgpt: (TEST && process.env.THEO_CHATGPT_URL) || ASSISTANTS.chatgpt.newChat,
+  gemini: (TEST && process.env.THEO_GEMINI_URL) || ASSISTANTS.gemini.newChat,
 };
 const TEST_HOSTS = TEST ? Object.values(BASES).filter(b => /^http:\/\/127\.0\.0\.1/.test(b)).map(b => new URL(b).host) : [];
-// Each assistant's window in Theo keeps its own sign-in here, apart from Theo's other windows.
-const PARTITIONS = { claude: 'persist:claude', chatgpt: 'persist:chatgpt' };
+// Each assistant inside Ask Theo keeps its own sign-in here, apart from Theo's other windows.
+const PARTITIONS = { claude: 'persist:claude', gemini: 'persist:gemini' };
 
 let settings, settingsPath, userCoatsDir, bundledCoatsDir;
 let sheet = null;
@@ -41,8 +41,7 @@ let toy = null;
 let tray = null;
 let hidden = false;
 let media = null;
-let chatWin = null, musicWin = null;
-const aiWins = { claude: null, chatgpt: null }; // Theo's Claude / ChatGPT windows
+let chatWin = null, musicWin = null, helpWin = null;
 let chatBounds = null;   // where the user left the chat window (this session)
 let chatDraft = '';      // unsent question, kept if the window is closed and reopened
 let recent = [], recentPath = null; // recent questions, newest first (this computer only)
@@ -76,7 +75,7 @@ process.on('unhandledRejection', e => logError('main', e));
 // Unknown keys (e.g. from older versions, when the app was "Tabby") are kept as they are, so older
 // data is never lost.
 function loadSettings() {
-  // assistant: 'claude' | 'chatgpt' · askIn: 'theo' | 'browser' · restSide: 'right' | 'left' | 'off' (where he rests when not in use)
+  // assistant: 'claude' | 'gemini' · askIn: 'theo' | 'browser' · restSide: 'right' | 'left' | 'off' (where he rests when not in use)
   const defaults = { size: 'Medium', coat: '', chase: true, askIn: 'theo', assistant: 'claude', toy: true, restSide: 'right' };
   let s;
   try { s = Object.assign(defaults, JSON.parse(fs.readFileSync(settingsPath, 'utf8'))); }
@@ -276,44 +275,46 @@ function openChat() {
   guard(chatWin, 'chat');
   chatWin.once('ready-to-show', () => { chatWin.show(); chatWin.focus(); });
   chatWin.on('close', () => { chatBounds = chatWin.getBounds(); });
-  chatWin.on('closed', () => { chatWin = null; });
+  chatWin.on('resize', layoutSite);
+  chatWin.on('closed', () => { closeSiteView(); chatWin = null; });
   chatWin.loadFile(path.join(__dirname, 'ui', 'chat.html'));
   return chatWin;
 }
 
-// An assistant's website (Claude on claude.ai, ChatGPT on chatgpt.com) inside Theo: the real site
-// in its own window, signed in with the user's own account. It gets no access to Theo (no
-// preload, sandboxed), each assistant keeps its own sign-in, and only that assistant's pages (and
-// Apple/Microsoft sign-in) load there; any other link opens in the normal browser.
-function openAssistant(id, url) {
-  const A = ASSISTANTS[id];
-  let win = aiWins[id];
-  if (win && !win.isDestroyed()) {
-    win.loadURL(url).catch(e => logError(id, e));
-    if (win.isMinimized()) win.restore();
-    win.show(); win.focus();
-    return win;
-  }
+// The assistant inside the Ask Theo window: the real site (claude.ai or gemini.google.com) shown
+// under Ask Theo's bar, with the user's own account. It gets no access to Theo (no preload,
+// sandboxed), each assistant keeps its own sign-in, and only that assistant's pages (plus Apple and
+// Microsoft sign-in for Claude) load in it; any other link opens in the normal browser.
+let siteView = null;     // the assistant's page inside the Ask Theo window
+let siteId = null;       // which assistant it is: 'claude' | 'gemini'
+let siteTop = 56;        // height of Ask Theo's bar above it (the page reports it)
+const hintsShown = [];   // test mode: the tips Ask Theo's bar showed
+
+function layoutSite() {
+  if (!siteView || !chatWin || chatWin.isDestroyed()) return;
+  const [w, h] = chatWin.getContentSize();
+  siteView.setBounds({ x: 0, y: siteTop, width: w, height: Math.max(0, h - siteTop) });
+}
+
+function createSiteView(id) {
   const ses = session.fromPartition(PARTITIONS[id]);
   // Copy buttons on the site may write to the clipboard; nothing else (camera, mic, location…).
   ses.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === 'clipboard-sanitized-write'));
   ses.setPermissionCheckHandler((_wc, perm) => perm === 'clipboard-sanitized-write');
-  win = aiWins[id] = new BrowserWindow(Object.assign({}, besideCat(920, 780), {
-    minWidth: 420, minHeight: 420, title: `${A.name} (in Theo)`, autoHideMenuBar: true,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#212121' : '#fafafa',
+  const view = new WebContentsView({
     webPreferences: { partition: PARTITIONS[id], contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: true },
-  }));
-  win.setMenuBarVisibility(false);
-  const wc = win.webContents;
+  });
+  view.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#262624' : '#faf9f5');
+  const wc = view.webContents;
   const elsewhere = target => { if (/^https?:\/\//i.test(target)) openExternal(target).catch(e => logError('link', e)); };
-  // site: stays here · apple/microsoft: their sign-in, allowed here · google: explained · other: the browser
+  // site: stays here · apple/microsoft: their sign-in (Claude), allowed here · google: tip · other: the browser
   const kind = target => isAssistantPage(id, target, TEST_HOSTS) ? 'site' : (signInPage(target) || 'other');
-  const allowedHere = k => k === 'site' || k === 'apple' || k === 'microsoft';
+  const allowedHere = k => k === 'site' || (id === 'claude' && (k === 'apple' || k === 'microsoft'));
   wc.setWindowOpenHandler(({ url: target }) => {
     const k = kind(target);
-    if (k === 'apple' || k === 'microsoft') return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, parent: win } };
-    if (k === 'site') win.loadURL(target).catch(e => logError(id, e));
-    else if (k === 'google') googleSignInHelp(id);
+    if (k !== 'site' && allowedHere(k)) return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, parent: chatWin } };
+    if (k === 'site') wc.loadURL(target).catch(e => logError(id, e));
+    else if (k === 'google') googleBlocked(id, wc);
     else elsewhere(target);
     return { action: 'deny' };
   });
@@ -331,42 +332,104 @@ function openAssistant(id, url) {
     const k = kind(target);
     if (allowedHere(k)) return;
     e.preventDefault();
-    if (k === 'google') googleSignInHelp(id); else elsewhere(target);
+    if (k === 'google') googleBlocked(id, wc); else elsewhere(target);
   };
   wc.on('will-navigate', stayOnSite);
   wc.on('will-redirect', stayOnSite);
-  win.on('closed', () => { aiWins[id] = null; });
-  win.loadURL(url).catch(e => logError(id, e));
-  return win;
+  return view;
 }
 
-// Google doesn't allow its sign-in inside other apps' windows, so explain the two ways that work.
-let googleHelpOpen = false;
-async function googleSignInHelp(id) {
-  if (googleHelpOpen) return;                    // a click can trigger this twice (pop-up + page)
-  googleHelpOpen = true;
-  const A = ASSISTANTS[id], win = aiWins[id];
-  try {
-    const opts = {
-      type: 'info', title: 'Signing in with Google',
-      message: 'Google doesn’t allow signing in inside apps like Theo.',
-      detail: `Use “Continue with email” here with the same Gmail address: it signs in to the same ${A.name} account. `
-        + `Or open ${A.name} in your browser instead, where Google sign-in works.`,
-      buttons: ['Use email instead', `Open ${A.name} in my browser`], defaultId: 0, cancelId: 0, noLink: true,
-    };
-    const choice = TEST ? (googleHelpShown.push(opts.message), testAnswers.google || 0)
-      : (await dialog.showMessageBox(win && !win.isDestroyed() ? win : undefined, opts)).response;
-    if (choice === 1) {
-      settings.askIn = 'browser'; saveSettings();   // from now on, questions open in the browser
-      await openExternal(BASES[id]).catch(e => logError('link', e));
-      if (win && !win.isDestroyed()) win.close();
-    }
-  } finally { googleHelpOpen = false; }
+function hint(text) {
+  if (TEST) hintsShown.push(text);
+  toChat('chat:hint', text);
 }
-const googleHelpShown = [], testAnswers = {};   // test mode: what was shown, and which button to press
+
+// Google doesn't allow its sign-in inside apps. Instead of an error: for Claude, stay on the
+// sign-in page with the cursor in the email box; for Gemini (Google accounts only), keep using it
+// without signing in, or open it in the browser to use the Google account.
+function googleBlocked(id, wc) {
+  if (id === 'gemini') {
+    hint('Google sign-in doesn’t work inside apps. You can keep using Gemini here without signing in, or click “Open in browser” to use your Google account.');
+    return;
+  }
+  hint('Google sign-in doesn’t work inside apps, so sign in with your email instead: type it in the email box below and follow the steps Claude sends you.');
+  wc.executeJavaScript(`(() => {
+    const e = document.querySelector('input[type=email], input[name=email], input[autocomplete=email], #email');
+    if (e) { e.scrollIntoView({ block: 'center' }); e.focus(); }
+  })()`).catch(() => {});
+}
+
+// Gemini doesn't read the question from the link, so once its page is ready, put the cursor in its
+// question box and paste the question (which Theo has just copied). It isn't sent: you press Enter.
+function pasteQuestion(wc, tries = 24) {
+  if (wc.isDestroyed()) return;
+  wc.executeJavaScript(`(() => {
+    const box = document.querySelector('rich-textarea [contenteditable=true], div.ql-editor[contenteditable=true], [contenteditable=true][role=textbox], [contenteditable=true], textarea');
+    if (!box) return false;
+    box.focus();
+    return true;
+  })()`).then(found => {
+    if (found) {
+      wc.focus();
+      wc.paste();
+      hint('Your question is in Gemini’s box: press Enter to send it.');
+    } else if (tries > 0) setTimeout(() => pasteQuestion(wc, tries - 1), 500);
+    else hint('Click Gemini’s question box and press Ctrl+V to paste your question.');
+  }).catch(() => { if (tries > 0) setTimeout(() => pasteQuestion(wc, tries - 1), 500); });
+}
+
+function toChat(channel, payload) {
+  if (chatWin && !chatWin.isDestroyed()) chatWin.webContents.send(channel, payload);
+}
+
+// Show the assistant (at url) under Ask Theo's bar, making the window big enough to read answers.
+function showSite(id, url) {
+  const win = openChat();
+  if (siteView && siteId !== id) closeSiteView();   // switching assistant: its own page and sign-in
+  if (!siteView) { siteView = createSiteView(id); siteId = id; }
+  if (!win.contentView.children.includes(siteView)) win.contentView.addChildView(siteView);
+  const b = win.getBounds(), a = screen.getDisplayMatching(b).workArea;
+  if (b.width < 760 || b.height < 640) {
+    const w = Math.min(900, a.width - 16), h = Math.min(800, a.height - 16);
+    win.setBounds({ x: Math.max(a.x + 8, Math.min(b.x, a.x + a.width - w - 8)), y: Math.max(a.y + 8, Math.min(b.y, a.y + a.height - h - 8)), width: w, height: h });
+  }
+  layoutSite();
+  const wc = siteView.webContents;
+  toChat('chat:mode', 'site');
+  if (!ASSISTANTS[id].prefill) wc.once('did-finish-load', () => setTimeout(() => pasteQuestion(wc), 300));
+  wc.loadURL(url).catch(e => logError(id, e));
+}
+
+function hideSite() {
+  if (siteView && chatWin && !chatWin.isDestroyed() && chatWin.contentView.children.includes(siteView)) chatWin.contentView.removeChildView(siteView);
+}
+
+function closeSiteView() {
+  if (!siteView) return;
+  hideSite();
+  try { siteView.webContents.close(); } catch (e) { /* already gone */ }
+  siteView = null; siteId = null;
+}
 
 function saveRecent() {
   try { fs.writeFileSync(recentPath, JSON.stringify(recent, null, 1)); } catch (e) { logError('recent', e); }
+}
+
+// "How to use Theo": opens by itself the first time Theo starts (after installing), and from the menu.
+function openHelp() {
+  if (helpWin && !helpWin.isDestroyed()) { helpWin.show(); helpWin.focus(); return helpWin; }
+  const a = screen.getPrimaryDisplay().workArea, w = 500, h = Math.min(720, a.height - 40);
+  helpWin = new BrowserWindow({
+    x: Math.round(a.x + (a.width - w) / 2), y: Math.round(a.y + (a.height - h) / 2), width: w, height: h,
+    minWidth: 360, minHeight: 360, frame: false, resizable: true, show: false, title: 'How to use Theo',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#2a231e' : '#fffaf4', fullscreenable: false,
+    webPreferences: uiPrefs(),
+  });
+  guard(helpWin, 'help');
+  helpWin.once('ready-to-show', () => { helpWin.show(); helpWin.focus(); });
+  helpWin.on('closed', () => { helpWin = null; });
+  helpWin.loadFile(path.join(__dirname, 'ui', 'welcome.html'));
+  return helpWin;
 }
 
 function openMusic() {
@@ -387,10 +450,18 @@ function openMusic() {
 
 const handlers = {
   // ---- Ask Theo
-  'chat:init': () => ({ draft: chatDraft, recent, askIn: settings.askIn, assistant: assistantId(settings.assistant) }),
+  'chat:init': () => ({ draft: chatDraft, recent, askIn: settings.askIn, assistant: settings.assistant, mode: siteView && chatWin && chatWin.contentView.children.includes(siteView) ? 'site' : 'ask' }),
+  // the height of Ask Theo's bar, so the assistant's page sits right under it
+  'chat:layout': top => { siteTop = Math.max(0, Math.min(400, Math.round(Number(top) || 0))); layoutSite(); return true; },
+  'chat:new-question': () => { hideSite(); return true; },
+  'chat:site-in-browser': async () => {
+    const id = siteId || settings.assistant, url = siteView ? siteView.webContents.getURL() : '';
+    await openExternal(isAssistantPage(id, url, TEST_HOSTS) ? url : BASES[id]).catch(e => logError('link', e));
+    return true;
+  },
   'chat:draft': text => { chatDraft = String(text || '').slice(0, 100000); return true; },
-  // Opens the question in Claude or ChatGPT (in Theo's window or the browser) and copies it, so it
-  // can be pasted if it isn't filled in.
+  // Opens the question in Claude or Gemini (right in the Ask Theo window, or the browser) and
+  // copies it, so it can be pasted if it isn't filled in.
   'chat:ask': async text => {
     const id = assistantId(settings.assistant), A = ASSISTANTS[id];
     const r = askLink(text, BASES[id]);
@@ -400,7 +471,7 @@ const handlers = {
     recent = remember(recent, r.text);
     saveRecent();
     const where = settings.askIn === 'browser' ? 'browser' : 'theo';
-    if (where === 'theo') openAssistant(id, r.url);
+    if (where === 'theo') showSite(id, r.url);
     else {
       try { await openExternal(r.url); }
       catch (e) { logError('ask', e); return { ok: false, recent, message: `Couldn’t open your browser. Your question is copied: open ${A.name} and press Ctrl+V.` }; }
@@ -408,17 +479,15 @@ const handlers = {
     chatDraft = '';
     cat.setThinking(true);                      // a little "thinking it over" moment as he hands it off
     setTimeout(() => cat.setThinking(false), 3000);
-    return { ok: true, prefilled: r.prefilled, where, assistant: A.name, recent };
+    return { ok: true, prefilled: A.prefill && r.prefilled, where, assistant: A.name, recent };
   },
-  'chat:where': where => { settings.askIn = where === 'browser' ? 'browser' : 'theo'; saveSettings(); return settings.askIn; },
   'chat:assistant': id => { settings.assistant = assistantId(id); saveSettings(); return settings.assistant; },
+  'chat:where': where => { settings.askIn = where === 'browser' ? 'browser' : 'theo'; saveSettings(); return settings.askIn; },
   'chat:clear-recent': () => { recent = []; try { fs.rmSync(recentPath, { force: true }); } catch (e) { logError('recent', e); } return recent; },
-  // signs out of Claude and ChatGPT in Theo's windows (deletes their cookies and site data)
+  // signs out of Claude and Gemini in Ask Theo (deletes their cookies and site data)
   'ai:sign-out': async () => {
-    for (const id of Object.keys(aiWins)) {
-      if (aiWins[id] && !aiWins[id].isDestroyed()) aiWins[id].close();
-      await session.fromPartition(PARTITIONS[id]).clearStorageData();
-    }
+    closeSiteView();
+    for (const p of Object.values(PARTITIONS)) await session.fromPartition(p).clearStorageData();
     return true;
   },
   // ---- Music (the Spotify app on this computer)
@@ -426,6 +495,13 @@ const handlers = {
   'media:control': action => { cat.noteUse(); return media.control(action); },
   'media:open': () => openSpotify(),
   // ---- shared
+  // ---- How to use Theo
+  'help:done': () => {
+    settings.welcomeShown = true; saveSettings();
+    if (helpWin && !helpWin.isDestroyed()) helpWin.close();
+    return true;
+  },
+  'help:ask': () => { openChat(); return true; },
   'window:close': (_p, wc) => { const w = BrowserWindow.fromWebContents(wc); if (w) w.close(); return true; },
 };
 
@@ -481,6 +557,7 @@ function buildMenu() {
     { type: 'separator' },
     { label: '\u{1F4AC} Ask Theo…', click: () => openChat() },
     { label: '\u{1F3B5} Music…', click: () => openMusic() },
+    { label: '❓ How to use Theo…', click: () => openHelp() },
     { type: 'separator' },
   ];
   if (next) template.push({ label: '\u{1F431} Switch to ' + coatName(next), click: () => { useCoat(next); saveSettings(); refreshMenu(); } });
@@ -570,13 +647,18 @@ async function start() {
   cat.arrive(screen.getPrimaryDisplay().workArea);
   cat.noteUse(performance.now() / 1000);
   setToy(settings.toy !== false);
+  // the first start (right after installing): show how to use Theo, once he has landed
+  if (!settings.welcomeShown) setTimeout(() => { if (!quitting) openHelp(); }, TEST ? 0 : 1800);
 
   for (const ev of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(ev, syncOverlays);
 
   // Spotify (no login)
   media = createMedia({ dir: path.join(app.getPath('userData'), 'bridge'), log: logError, fake: TEST && process.env.THEO_MEDIA_MOCK === '1' });
-  // Theo 2.0 could store an encrypted API key; Ask Theo no longer uses one, so don't keep it.
+  // Theo 2.0 could store an encrypted API key, and 2.3 could keep a ChatGPT sign-in; Ask Theo
+  // uses neither any more, so don't keep them.
   try { fs.rmSync(path.join(app.getPath('userData'), 'ai-key.bin'), { force: true }); } catch (e) { logError('old key', e); }
+  try { fs.rmSync(path.join(app.getPath('userData'), 'Partitions', 'chatgpt'), { recursive: true, force: true }); } catch (e) { logError('old chatgpt', e); }
+  settings.assistant = assistantId(settings.assistant);   // 2.3's "chatgpt" becomes Claude
   recentPath = path.join(app.getPath('userData'), 'ask-recent.json');
   try { recent = JSON.parse(fs.readFileSync(recentPath, 'utf8')).reduceRight((l, q) => typeof q === 'string' ? remember(l, q) : l, []); } catch (e) { recent = []; }
   setupIpc();
@@ -595,8 +677,8 @@ async function start() {
       cat, media, opened, clickMenu, handlers,
       menuLabels: () => buildMenu().items.map(i => i.label), // separators appear as ''
       settings: () => settings, hidden: () => hidden,
-      chatWin: () => chatWin, musicWin: () => musicWin, claudeWin: () => aiWins.claude, aiWin: id => aiWins[id],
-      recent: () => recent, googleHelpShown, testAnswers,
+      chatWin: () => chatWin, musicWin: () => musicWin, helpWin: () => helpWin, siteView: () => siteView, siteId: () => siteId, siteShowing: () => !!(siteView && chatWin && !chatWin.isDestroyed() && chatWin.contentView.children.includes(siteView)),
+      recent: () => recent, hintsShown,
       overlaysVisible: () => [...overlays.values()].some(o => !o.win.isDestroyed() && o.win.isVisible()),
       toy, catMenuOpen: () => !!catMenu, closeCatMenu: () => { if (catMenu) catMenu.closePopup(); },
       overlaysFocusable: () => [...overlays.values()].some(o => !o.win.isDestroyed() && o.win.isFocusable()),

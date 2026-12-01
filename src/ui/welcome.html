@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'">
+  <title>How to use Theo</title>
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body class="help-window">
+  <div class="help">
+    <div class="help-head">
+      <div class="title"><span aria-hidden="true">&#x1F431;</span> How to use Theo</div>
+      <button class="icon" id="close" data-t="close" title="Close (Esc)" aria-label="Close">&times;</button>
+    </div>
+
+    <div class="help-body" data-t="help">
+      <p class="hello">Hi, I’m <strong>Theo</strong>! I live on your taskbar. Clicks anywhere except on me go straight through to your other apps, so I never get in the way.</p>
+
+      <section>
+        <h2><span aria-hidden="true">&#x1F5B1;&#xFE0F;</span> My menu</h2>
+        <p><strong>Right-click me</strong>, or my little face icon in the system tray by the clock (it may be under the <strong>^</strong> arrow). Click anywhere outside the menu to close it.</p>
+      </section>
+
+      <section>
+        <h2><span aria-hidden="true">&#x1F49E;</span> Playing with me</h2>
+        <ul>
+          <li><strong>Pet me:</strong> move your mouse gently over me.</li>
+          <li><strong>Click me</strong> and I’ll react; click too much and I’ll run off!</li>
+          <li><strong>Drag me</strong> anywhere and let go to throw me.</li>
+          <li><strong>Let’s play!</strong> in the menu: I chase your cursor.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2><span aria-hidden="true">&#x1F9F6;</span> My toy</h2>
+        <p>My ball of yarn sits on the taskbar and I bat it about. <strong>Click it</strong> to flick it, or <strong>drag and throw it</strong> and I’ll chase it. Put it away with <strong>Toy</strong> in the menu.</p>
+      </section>
+
+      <section>
+        <h2><span aria-hidden="true">&#x1F4A4;</span> My resting spot</h2>
+        <p>When you haven’t used me for 2 minutes, I curl up on the <strong>right side</strong> of your screen. Pick another side, or let me roam, with <strong>Resting spot</strong> in the menu.</p>
+      </section>
+
+      <section>
+        <h2><span aria-hidden="true">&#x1F4AC;</span> Ask Theo</h2>
+        <p>Choose <strong>Ask Theo…</strong>, type a question and press <strong>Enter</strong>. <strong>Claude</strong> or <strong>Gemini</strong> (your choice) answers it. A <strong>free account</strong> works; no API key or payment is needed.</p>
+        <ul>
+          <li>The answer appears right there in the Ask Theo window. <strong>← New question</strong> takes you back to the question box.</li>
+          <li>Claude: the first time, <strong>sign in with your email</strong> (Google sign-in only works in a browser).</li>
+          <li>Gemini works <strong>without signing in</strong>: I paste your question into its box, you press Enter.</li>
+          <li>Your recent questions are listed so you can ask them again.</li>
+        </ul>
+      </section>
+
+      <section>
+        <h2><span aria-hidden="true">&#x1F3B5;</span> Music</h2>
+        <p><strong>Music…</strong> shows what the <strong>Spotify app</strong> on this computer is playing, with Play/Pause, Previous and Next. No login needed.</p>
+      </section>
+
+      <section>
+        <h2><span aria-hidden="true">&#x2699;&#xFE0F;</span> Also in the menu</h2>
+        <p><strong>Coat</strong> (my two looks), <strong>Size</strong>, <strong>Call Theo here</strong>, <strong>Time for a nap</strong>, <strong>Hide Theo</strong>, <strong>Start with Windows</strong>, and <strong>Say goodbye</strong> to quit. You can open this page again with <strong>How to use Theo…</strong>.</p>
+      </section>
+    </div>
+
+    <div class="help-foot">
+      <button class="b" id="askNow" data-t="open-ask">&#x1F4AC; Try Ask Theo</button>
+      <span class="grow"></span>
+      <button class="b primary" id="done" data-t="done">Got it!</button>
+    </div>
+  </div>
+  <script src="welcome.js"></script>
+</body>
+</html>

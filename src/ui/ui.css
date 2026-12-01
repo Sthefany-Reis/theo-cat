@@ -102,3 +102,28 @@ body.card-window { background: transparent; padding: 8px; overflow: hidden; }
 .small { font-size: 11.5px; margin-top: 2px; }
 .ask .box .signout { margin-top: 6px; }
 .ask .seg.pick { flex: none; margin-bottom: 8px; }
+
+/* ---------- How to use Theo (warm, like the cat and the Music card) */
+.help { display: flex; flex-direction: column; height: 100vh; }
+.help-head { display: flex; align-items: center; gap: 4px; padding: 8px 8px 8px 14px; border-bottom: 1px solid var(--line); background: var(--bg-2); -webkit-app-region: drag; }
+.help-head .title { font-weight: 700; flex: 1; display: flex; align-items: center; gap: 8px; }
+.help-head button { -webkit-app-region: no-drag; }
+.help-body { flex: 1; overflow-y: auto; padding: 14px 18px 6px; }
+.help-body::-webkit-scrollbar { width: 10px; }
+.help-body::-webkit-scrollbar-thumb { background: var(--line); border-radius: 10px; border: 3px solid var(--bg); }
+.help-body .hello { margin: 0 0 12px; font-size: 14px; }
+.help-body section { background: var(--bg-2); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; margin-bottom: 10px; }
+.help-body h2 { margin: 0 0 4px; font-size: 14px; display: flex; gap: 8px; align-items: center; }
+.help-body p { margin: 4px 0; }
+.help-body ul { margin: 4px 0; padding-left: 20px; }
+.help-body li { margin: 2px 0; }
+.help-foot { display: flex; gap: 8px; align-items: center; padding: 10px 14px; border-top: 1px solid var(--line); background: var(--bg-2); }
+.help-foot .grow { flex: 1; }
+
+/* Ask Theo with Claude showing under the bar */
+.chat-head .site-only { display: none; -webkit-app-region: no-drag; }
+body.site .chat-head .site-only { display: inline-block; }
+body.site .ask { display: none; }
+body.site .chat { height: auto; }
+.hint { padding: 7px 14px; font-size: 12.5px; background: var(--accent-soft); color: var(--text); border-bottom: 1px solid var(--line); }
+.ask .row #gptNote { flex: 1; }

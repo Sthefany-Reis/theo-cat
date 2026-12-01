@@ -66,21 +66,21 @@ test('Google and Apple sign-in pages are recognised (and nothing else)', () => {
     assert.strictEqual(signInPage(u), null, u);
 });
 
-const { askLink, isAssistantPage, ASSISTANTS, assistantId } = require('../../src/handoff');
+const { isAssistantPage, assistantId } = require('../../src/handoff');
 
-test('ChatGPT: the question goes into a chatgpt.com link', () => {
-  const r = askLink('Plan my week & budget?', ASSISTANTS.chatgpt.newChat);
-  assert.strictEqual(new URL(r.url).origin, 'https://chatgpt.com');
-  assert.strictEqual(new URL(r.url).searchParams.get('q'), 'Plan my week & budget?');
-  assert.strictEqual(assistantId('chatgpt'), 'chatgpt');
-  assert.strictEqual(assistantId('something else'), 'claude');
+test('Microsoft sign-in is recognised; Claude’s page stays on Claude', () => {
+  assert.strictEqual(signInPage('https://login.live.com/oauth20_authorize.srf'), 'microsoft');
+  assert.strictEqual(isAssistantPage('claude', 'https://claude.ai/chat/1'), true);
+  assert.strictEqual(isAssistantPage('claude', 'https://chatgpt.com/'), false);
+  assert.strictEqual(assistantId('chatgpt'), 'claude');   // 2.3's ChatGPT choice falls back to Claude
 });
 
-test('each assistant window keeps to its own site', () => {
-  assert.strictEqual(isAssistantPage('chatgpt', 'https://chatgpt.com/c/123'), true);
-  assert.strictEqual(isAssistantPage('chatgpt', 'https://auth.openai.com/log-in'), true);
-  assert.strictEqual(isAssistantPage('chatgpt', 'https://claude.ai/new'), false);
-  assert.strictEqual(isAssistantPage('claude', 'https://chatgpt.com/'), false);
-  assert.strictEqual(isAssistantPage('chatgpt', 'https://chatgpt.com.evil.com/'), false);
-  assert.strictEqual(signInPage('https://login.live.com/oauth20_authorize.srf'), 'microsoft');
+test('Gemini: its own pages stay inside, the rest of Google does not', () => {
+  const { isAssistantPage: page, assistantId: aid, ASSISTANTS: A } = require('../../src/handoff');
+  assert.strictEqual(aid('gemini'), 'gemini');
+  assert.strictEqual(A.gemini.prefill, false);
+  assert.strictEqual(page('gemini', 'https://gemini.google.com/app/abc'), true);
+  assert.strictEqual(page('gemini', 'https://consent.google.com/m?continue=x'), true);
+  for (const x of ['https://www.google.com/', 'https://accounts.google.com/', 'https://mail.google.com/', 'https://gemini.google.com.evil.com/'])
+    assert.strictEqual(page('gemini', x), false, x);
 });
