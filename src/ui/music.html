@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'">
+  <title>Music</title>
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body class="card-window">
+  <div class="card" id="card">
+    <div class="head">
+      <h1>Music</h1>
+      <span class="sub" id="sub">Spotify</span>
+      <button class="icon" id="close" title="Close (Esc)" aria-label="Close">&times;</button>
+    </div>
+    <div class="body">
+      <div class="np">
+        <div class="art" aria-hidden="true">&#x1F3B5;</div>
+        <div>
+          <div class="t" id="track" data-t="track">Checking Spotify…</div>
+          <div class="a" id="artist" data-t="artist"></div>
+        </div>
+      </div>
+      <div class="ctl">
+        <button class="b" id="prev" data-t="prev" title="Previous" aria-label="Previous">&#x23EE;</button>
+        <button class="b primary play" id="play" data-t="playpause" title="Play/Pause" aria-label="Play or pause">&#x25B6;</button>
+        <button class="b" id="next" data-t="next" title="Next" aria-label="Next">&#x23ED;</button>
+      </div>
+      <div class="msg err hide" id="msg" data-t="msg" role="status"></div>
+    </div>
+    <div class="foot">
+      <span class="grow">Reads the Spotify app on this computer</span>
+      <button class="b" id="open" data-t="open-spotify">Open Spotify</button>
+    </div>
+  </div>
+  <script src="music.js"></script>
+</body>
+</html>
