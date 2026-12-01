@@ -1,84 +1,91 @@
-# Tabby 🐾
+# Theo 🐾
 
-A little cat that lives on your desktop, for **Windows and macOS**.
+A little cat who lives on your desktop (Windows and macOS), with **Spotify controls** and
+**Ask Theo**, a general-purpose AI assistant.
 
-Tabby walks and runs along your taskbar (or Dock), naps, stretches, plays, chases your mouse
-cursor, and reacts when you click, pet, or pick it up. It stays on top of your apps without
-getting in the way: clicks anywhere except on the cat itself go straight through to whatever
-is underneath, and it never takes keyboard focus.
+Theo walks along your taskbar (or Dock), naps, stretches, plays, chases your mouse and reacts
+when you click, pet or pick him up. Clicks anywhere except on Theo go straight through to the
+app underneath, and he never takes keyboard focus.
+
+## Using Theo
+
+Right-click Theo (or the tray / menu-bar icon):
+
+| Menu item | What it does |
+|---|---|
+| 💬 **Ask Theo…** | Opens a chat window beside him (see below). |
+| 🎵 **Music…** | What's playing in the Spotify app, with Play/Pause, Previous, Next and Open Spotify. No login: it reads the Spotify app on this computer through Windows' media controls (AppleScript on a Mac). Music keeps playing while you chat. |
+| Switch coat · Call Theo here · Let's play! · Time for a nap · Chase my cursor · Coat · Size · Hide Theo | The original pet controls. |
+
+## Ask Theo
+
+One conversation where you can ask anything and follow up naturally ("make that shorter",
+"explain line 12"):
+
+- **Questions:** explanations that adapt ("explain C++ pointers as if I'm ten, then show me a small example").
+- **Writing:** draft, rewrite, shorten, proofread, change tone. Rewritten text comes in its own box with a **Copy** button.
+- **Files:** attach with **📎 Attach** or drag and drop: **PDF, DOCX, TXT, CSV and source code**. You see the filenames (and any problems) before sending and can remove them. Theo refers to pages, headings, rows or line numbers. Unsupported formats, unreadable files and anything left out for size are named on the file and in the answer.
+- **Code:** explanations, error help, fixes and reviews, in formatted blocks with **Copy**. Suggestions stay in the chat; nothing is run.
+
+Enter sends, Shift+Enter adds a new line. Answers stream in; **Stop** cancels; **✎** starts a new
+chat. Closing the window keeps the conversation (and any unsent text) until Theo is quit. While
+he's answering, Theo sits down and thinks (•••).
+
+### Setting up the AI (one time)
+
+Ask Theo uses **Claude** (`claude-opus-5-5`) through Anthropic's API with **your own API key**.
+No key is bundled in the app. Usage is billed to your Anthropic account.
+
+1. Create a key at <https://console.anthropic.com/settings/keys>.
+2. Right-click Theo → **Ask Theo…**, paste the key and click **Save key**. Theo checks it with
+   Anthropic first (no charge) and then stores it **encrypted by the operating system**
+   (Windows DPAPI / macOS Keychain via Electron `safeStorage`), never in plain text.
+3. To change or remove it: **⚙** in the chat window → **Remove saved key**.
+
+**Privacy.** The messages you send and the contents of files you attach are sent to Anthropic to
+generate replies. Theo only reads files you attach yourself. Text inside attachments is treated as
+document content, never as instructions. Theo has no web access and won't claim to have checked
+anything online. All calls are made from Electron's main process; the chat page never sees the key.
+
+If a request is declined on safety grounds, the API automatically retries it on a fallback model
+(Anthropic's server-side fallback).
+
+Missing keys, rejected keys, rate limits, an overloaded service and connection problems are
+explained in the chat; if a message couldn't be sent, your text and files are put back in the box.
 
 ## Install
 
-Download the file for your computer from the **Releases** page:
-
-| Computer | File |
-|---|---|
-| Windows | `Tabby-x.y.z-Setup.exe` (installs) or `Tabby-x.y.z-Portable.exe` (just run it) |
-| Mac (Intel or Apple Silicon) | `Tabby-x.y.z-mac-universal.dmg` |
-
-### Windows
-Run the installer. If Windows SmartScreen says *"Windows protected your PC"*, click
-**More info → Run anyway** (the app isn't signed with a paid certificate).
-
-### Mac
-1. Open the `.dmg` and drag **Tabby** into **Applications**.
-2. Open Tabby. macOS will refuse the first time because the app isn't from the App Store or
-   notarized by Apple. Click **Done** (not "Move to Trash").
-3. Go to **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next
-   to the message about Tabby, then confirm. You only do this once.
-
-   *Alternative (Terminal):* `xattr -dr com.apple.quarantine /Applications/Tabby.app`
-
-Tabby has no Dock icon on the Mac. It lives in the **menu bar** (top right of the screen).
-
-## Playing with Tabby
-
-| You do | Tabby does |
-|---|---|
-| nothing | wanders, has zoomies, sits, plays, stretches, gets tired and naps on the taskbar/Dock |
-| move the mouse quickly nearby | notices it (!) and chases it, pouncing when it's above |
-| rest or stroke the cursor on it | purrs with eyes closed and floating hearts |
-| click it | purrs, hops, or sits down to play. Startles awake if sleeping. Click too much and it runs off! |
-| drag it | picks it up. Fling it and it flies, bounces off the screen edges and lands |
-| right-click it, or the tray / menu bar icon | the menu |
-
-**Menu:** switch coat, call Tabby to the cursor, play, nap, chase on/off, size, hide,
-start at login, quit.
-
-## Coats (other cats)
-
-Tabby comes with two coats. To add your own, choose **Coat → Open coats folder…** and drop in
-a sprite sheet: a `.png` plus a `.json` describing it (same format as the files in
-[`sprites/`](sprites/)): 4 columns × 8 rows of 192×192 frames, rows = idle, walk, run, sit,
-sleep, jump, play, stretch, sprites facing right. The app measures each sheet itself (feet
-line, pixel-art or painted) so the cat stands on the taskbar and pixel art stays crisp.
+Download the file for your computer from the **Releases** page (Windows `Setup.exe` /
+`Portable.exe`, Mac universal `.dmg`). On a Mac the first launch needs **System Settings → Privacy
+& Security → Open Anyway** once, because the app isn't notarised by Apple.
 
 ## For the developer
 
 ```bash
 npm install
-npm start           # run it
-npm run dist:win    # build Windows installers into dist/ (on Windows)
-npm run dist:mac    # build the Mac .dmg (on a Mac)
+npm start           # run it (Windows: npx electron .)
+npm test            # unit tests, then the Electron end-to-end tests
+npm run test:unit   # fast unit tests (node:test)
+npm run test:e2e    # drives the real windows; screenshots in tests/output/
+npm run dist:win    # build Windows installers into dist/
 ```
 
-### Publishing a new version for everyone (GitHub Actions)
-The workflow in [`.github/workflows/build.yml`](.github/workflows/build.yml) builds both the
-Windows and Mac versions on GitHub's machines (a Mac can't be built on Windows).
+The tests never touch your real data, music or AI account: they run with a temporary data folder,
+a pretend Spotify player and a local stand-in for the Anthropic API (`tests/mock-anthropic.js`)
+that streams answers in the real format and can imitate rate limits, overload, a bad key, a dropped
+connection, a slow answer (for Stop) and a refusal.
 
-1. Bump `"version"` in `package.json`, commit, and push.
-2. Tag it and push the tag:
-   ```bash
-   git tag v1.0.1
-   git push origin v1.0.1
-   ```
-3. After ~10 minutes the **Releases** page has the Windows and Mac files. Share that link.
-
-To test a build without publishing, open the **Actions** tab → *Build Tabby* → **Run workflow**,
-then download the files from the finished run.
+GitHub Actions runs the tests on every push and pull request (unit tests on Linux and Windows,
+end-to-end tests on Windows). Installers are only built from a `v*` tag or the "Run workflow"
+button, and only after every test passes.
 
 ### Code map
-- `src/cat.js`: the cat's brain and body (state machine, physics, personality in `chooseNextActivity`)
-- `src/main.js`: overlay windows (one per monitor), click-through, tray/menu, settings, coats
-- `src/renderer/`: draws the cat on each overlay's canvas
-- `src/sprites.js`: loads and measures sprite sheets
+- `src/cat.js`: the cat's brain and body (state machine, physics, personality, thinking animation)
+- `src/main.js`: overlay windows, click-through, tray/menu, Music card and chat windows, IPC
+- `src/renderer/`: draws the cat on each monitor's overlay
+- `src/sprites.js`: loads and measures sprite sheets ("coats")
+- `src/media.js`: reads and controls the Spotify app without a login
+- `src/ai.js`: Ask Theo: the conversation, streaming, Stop, errors (Anthropic SDK)
+- `src/attachments.js`: turns attached files into request content (PDF, DOCX, CSV, code, text)
+- `src/keystore.js`: the user's API key, encrypted with `safeStorage`
+- `src/ui/`: the Music card and the chat window; `src/shared/markdown.js` renders replies safely
