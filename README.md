@@ -1,20 +1,20 @@
 # Theo 🐾
 
-A little cat who lives on your desktop (Windows and macOS), with **Spotify controls** and
+A little cat who lives on your Windows desktop, with **Spotify controls** and
 **Ask Theo**, a general-purpose AI assistant.
 
-Theo walks along your taskbar (or Dock), naps, stretches, plays, chases your mouse and reacts
+Theo walks along your taskbar, naps, stretches, plays, chases your mouse and reacts
 when you click, pet or pick him up. Clicks anywhere except on Theo go straight through to the
 app underneath, and he never takes keyboard focus.
 
 ## Using Theo
 
-Right-click Theo (or the tray / menu-bar icon):
+Right-click Theo (or his icon in the system tray):
 
 | Menu item | What it does |
 |---|---|
 | 💬 **Ask Theo…** | Opens a chat window beside him (see below). |
-| 🎵 **Music…** | What's playing in the Spotify app, with Play/Pause, Previous, Next and Open Spotify. No login: it reads the Spotify app on this computer through Windows' media controls (AppleScript on a Mac). Music keeps playing while you chat. |
+| 🎵 **Music…** | What's playing in the Spotify app, with Play/Pause, Previous, Next and Open Spotify. No login: it reads the Spotify app on this computer through Windows' media controls. Music keeps playing while you chat. |
 | Switch coat · Call Theo here · Let's play! · Time for a nap · Chase my cursor · Coat · Size · Hide Theo | The original pet controls. |
 
 ## Ask Theo
@@ -38,8 +38,8 @@ No key is bundled in the app. Usage is billed to your Anthropic account.
 
 1. Create a key at <https://console.anthropic.com/settings/keys>.
 2. Right-click Theo → **Ask Theo…**, paste the key and click **Save key**. Theo checks it with
-   Anthropic first (no charge) and then stores it **encrypted by the operating system**
-   (Windows DPAPI / macOS Keychain via Electron `safeStorage`), never in plain text.
+   Anthropic first (no charge) and then stores it **encrypted by Windows** (DPAPI, via
+   Electron `safeStorage`), never in plain text.
 3. To change or remove it: **⚙** in the chat window → **Remove saved key**.
 
 **Privacy.** The messages you send and the contents of files you attach are sent to Anthropic to
@@ -55,9 +55,10 @@ explained in the chat; if a message couldn't be sent, your text and files are pu
 
 ## Install
 
-Download the file for your computer from the **Releases** page (Windows `Setup.exe` /
-`Portable.exe`, Mac universal `.dmg`). On a Mac the first launch needs **System Settings → Privacy
-& Security → Open Anyway** once, because the app isn't notarised by Apple.
+Theo is for **Windows 10 and 11**. From the **Releases** page, download `Tabby-<version>-Setup.exe`
+(installs) or `Tabby-<version>-Portable.exe` (just run it). The files keep the name "Tabby" so
+existing settings carry over. If Windows SmartScreen says *"Windows protected your PC"*,
+click **More info → Run anyway** (the app isn't signed with a paid certificate).
 
 ## For the developer
 

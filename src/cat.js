@@ -453,7 +453,7 @@ class Cat {
     else this.y = ground;
   }
 
-  // Bottom of the work area (= top of the Windows taskbar / macOS Dock) of the monitor under px.
+  // Bottom of the work area (= top of the Windows taskbar) of the monitor under px.
   groundAt(px) {
     const probeY = this.y - 20 * this.scale;
     let best = Infinity, ground = 0;
