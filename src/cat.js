@@ -42,6 +42,7 @@ class Cat {
     this.particles = [];
     this.scale = 0.58;
     this.chaseEnabled = true;
+    this.thinking = false; this.thinkT = 0; // true while Ask Theo is answering
     this.x = 0; this.y = 0; this.vx = 0; this.vy = 0; this.targetVx = 0; this.targetX = 0;
     this.jumpVx = 0; this.jumpH = 0; this.facing = 1; this.hitEdge = false; this.energy = 75;
     this.state = 'Idle'; this.stateT = 0; this.stateDur = 0;
@@ -88,6 +89,7 @@ class Cat {
     this.now = now;
     this.readInput(dt, now, cursor);
     this.think(dt, now);
+    this.thinkingTick(dt);
     this.physics(dt);
     this.player.update(dt * 1000);
     if (this.fade < 1) this.fade = Math.min(1, this.fade + dt / FADE_TIME);
@@ -129,7 +131,7 @@ class Cat {
       this.goTo('Petted');
 
     // noticing a fast-moving cursor nearby -> chase it
-    if (this.chaseEnabled && now >= this.chaseCooldown && this.energy > 15 && !this.mouseDown &&
+    if (this.chaseEnabled && !this.thinking && now >= this.chaseCooldown && this.energy > 15 && !this.mouseDown &&
         (s === 'Idle' || s === 'Walk' || s === 'Sitting' || (s === 'Play' && !this.chasePaw)) &&
         this.cursorSpeed > 900 && dist(cursor, { x: this.x, y: this.y - 80 * this.scale }) < 700) {
       if (Math.random() < 0.6) this.startChase(now); else this.chaseCooldown = now + 4;
@@ -143,6 +145,7 @@ class Cat {
     switch (this.state) {
       case 'Idle':
         this.targetVx = 0;
+        if (this.thinking) { this.goTo('SitDown'); break; }
         if (this.stateT > this.stateDur) this.chooseNextActivity(now);
         break;
 
@@ -167,6 +170,7 @@ class Cat {
 
       case 'Sitting':
         this.targetVx = 0;
+        if (this.thinking) { this.stateT = 0; break; } // stays sat while thinking
         if (this.stateT > this.stateDur) {
           const r = Math.random();
           if (r < 0.25) this.goTo('Play', rand(2.5, 6));
@@ -512,6 +516,28 @@ class Cat {
     this.goTo('Airborne');
   }
   nap() { if (this.state !== 'Sleeping' && this.state !== 'LieDown') { this.chaseUntil = 0; this.goTo('LieDown'); } }
+
+  // Ask Theo is answering: sit down and show little thought dots; afterwards carry on as normal.
+  setThinking(on) {
+    if (on === this.thinking) return;
+    this.thinking = on;
+    if (on) {
+      this.chaseUntil = 0;
+      this.thinkT = 0;
+      if (!['Airborne', 'Dragged', 'Crouch', 'Land', 'SitDown', 'Sitting'].includes(this.state)) this.goTo('SitDown');
+    } else if (this.state === 'Sitting') {
+      this.stateDur = Math.min(this.stateDur, 1.5);
+    }
+  }
+
+  thinkingTick(dt) {
+    if (!this.thinking) return;
+    this.thinkT -= dt;
+    if (this.thinkT <= 0) {
+      this.thinkT = 1.1;
+      this.spawn('•••', '#8b7b6b', 15, 8, -20, 1.8, 3, 'text', 3);
+    }
+  }
   play() {
     this.energy = Math.max(this.energy, 60);
     if (this.state === 'Sleeping') this.goTo('WakeUp'); else this.startChase(this.now);

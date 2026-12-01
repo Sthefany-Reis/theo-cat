@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'">
+  <title>Ask Theo</title>
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body>
+  <div class="chat">
+    <div class="chat-head">
+      <div class="title"><span aria-hidden="true">&#x1F431;</span> Ask Theo <span class="status" id="status" data-t="status"></span></div>
+      <button class="icon" id="newchat" data-t="new-chat" title="New chat" aria-label="New chat">&#x270E;</button>
+      <button class="icon" id="settings" data-t="settings" title="AI settings" aria-label="AI settings">&#x2699;</button>
+      <button class="icon" id="close" data-t="close" title="Close (your conversation is kept)" aria-label="Close">&times;</button>
+    </div>
+
+    <!-- one-time setup / settings -->
+    <div class="setup hide" id="setup" data-t="setup">
+      <h2>Set up Ask Theo</h2>
+      <p>Theo answers using Claude, Anthropic’s AI model, with <strong>your own API key</strong>. Nothing is bundled in the app.</p>
+      <div class="box">
+        <strong>Privacy:</strong> the messages you send and the contents of files you attach are sent to Anthropic to generate replies. Theo only reads files you attach yourself, and can’t browse the web.
+      </div>
+      <ol class="muted steps">
+        <li>Create a key at <a href="#" id="consoleLink">console.anthropic.com</a> (API keys).</li>
+        <li>Paste it below. It’s stored encrypted by Windows (or the Mac Keychain), not in plain text.</li>
+      </ol>
+      <label for="key">Anthropic API key</label>
+      <input type="password" id="key" data-t="api-key" placeholder="sk-ant-…" autocomplete="off" spellcheck="false">
+      <div class="actions">
+        <button class="b primary" id="saveKey" data-t="save-key">Save key</button>
+        <button class="b hide" id="cancelSetup" data-t="cancel-setup">Back to chat</button>
+        <button class="b hide" id="removeKey" data-t="remove-key">Remove saved key</button>
+      </div>
+      <div class="msg hide" id="setupMsg" data-t="setup-msg" role="status"></div>
+    </div>
+
+    <div class="log" id="log" data-t="log" aria-live="polite"></div>
+    <div class="banner err hide" id="banner" data-t="banner" role="alert"></div>
+
+    <div class="composer" id="composer">
+      <div class="chips" id="chips" data-t="chips"></div>
+      <textarea class="input" id="input" data-t="input" rows="2"
+        placeholder="Ask Theo anything…  (Enter to send · Shift+Enter for a new line)"></textarea>
+      <div class="row">
+        <button class="b sm" id="attach" data-t="attach" title="Attach files (PDF, DOCX, TXT, CSV, code). You can also drag them in.">&#x1F4CE; Attach</button>
+        <span class="grow">Sent to Anthropic (Claude) · no web access</span>
+        <button class="b hide" id="stop" data-t="stop">&#x25A0; Stop</button>
+        <button class="b primary" id="send" data-t="send">Send</button>
+      </div>
+    </div>
+  </div>
+  <div class="drop hide" id="drop">Drop files to attach</div>
+  <script src="../shared/markdown.js"></script>
+  <script src="chat.js"></script>
+</body>
+</html>
