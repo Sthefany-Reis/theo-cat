@@ -49,7 +49,9 @@ function describeError(status, body, model) {
     if (/PerMinute|per minute/i.test(all) || secs) {
       return { code: 'rate-minute', retryIn: secs, message: `Too many questions in a short time for Gemini’s free tier. Try again in ${secs ? secs + ' seconds' : 'a minute'}.` };
     }
-    return { code: 'rate-minute', message: 'Gemini is getting too many requests right now. Wait a minute and try again.' };
+    // some other reason: say what Google said (shortened), so it can be understood
+    const said = text.replace(/\s+/g, ' ').trim().slice(0, 220);
+    return { code: 'rate-other', message: `Gemini said no for now${said ? `: “${said}${text.length > 220 ? '…' : ''}”` : '.'} Wait a minute and try again.` };
   }
   if (status >= 500) return { code: 'down', message: 'Gemini is busy or having trouble right now. Try again in a moment.' };
   return { code: 'error', message: `Gemini couldn’t answer (${status}${text ? ': ' + text : ''}).` };
@@ -96,6 +98,7 @@ class GeminiChat {
     this.active = null;          // the AbortController of the answer being streamed
     this.seq = 0;
     this.search = true;          // let Gemini search Google when it needs to
+    this.searchPausedUntil = 0;  // search's own free allowance ran out: answer without it until then
   }
 
   get busy() { return !!this.active; }
@@ -151,9 +154,10 @@ class GeminiChat {
 
     let fail = null;
     try {
+      let useSearch = this.search && Date.now() >= this.searchPausedUntil;
       for (let attempt = 0; attempt < MODELS.length; attempt++) {
         const body = { model: this.model, input: q, stream: true, system_instruction: SYSTEM };
-        if (this.search) body.tools = [{ type: 'google_search' }];
+        if (useSearch) body.tools = [{ type: 'google_search' }];
         if (this.lastId) body.previous_interaction_id = this.lastId;
         const r = await this.fetch(`${this.base}/v1beta/interactions?alt=sse`, {
           method: 'POST', headers: this.headers(this.keys.key), body: JSON.stringify(body), signal: ctrl.signal,
@@ -161,15 +165,22 @@ class GeminiChat {
         if (!r.ok) {
           let errBody = null; try { errBody = await r.json(); } catch (e) { /* not JSON */ }
           fail = describeError(r.status, errBody, this.model);
+          // keep Google's exact reply in Theo's error log (never the key), to see why if it keeps failing
+          this.log('gemini', `${r.status} ${this.model}${useSearch ? ' +search' : ''}: ${JSON.stringify(errBody).slice(0, 2000)}`);
           const why = String((errBody && errBody.error && errBody.error.message) || '');
-          if (this.search && r.status === 400 && /google_search|tool|grounding|search/i.test(why)) {   // search not offered: answer without it
-            this.search = false; fail = null; attempt--; continue;
+          if (useSearch && r.status === 400 && /google_search|tool|grounding|search/i.test(why)) {   // search not offered: answer without it
+            this.search = useSearch = false; fail = null; attempt--; continue;
           }
-          if (this.search && r.status === 429 && /search|grounding/i.test(why)) {   // the search allowance ran out: answer without it
-            this.search = false; fail = null; attempt--; continue;
+          // "too many" with search on: Google Search has its own, smaller free allowance, so first
+          // try the same question without it (unless Google simply said to wait a few seconds)
+          if (useSearch && r.status === 429 && !(fail.code === 'rate-minute' && fail.retryIn)) {
+            useSearch = false; this.searchPausedUntil = Date.now() + 60 * 60 * 1000;   // and rest it for an hour
+            fail = null; attempt--; continue;
           }
-          // retired, or no free quota (left) on this model: each free model has its own allowance, try the next
-          if ((fail.code === 'model' || fail.code === 'quota-model' || (fail.code === 'rate' && fail.daily)) && MODELS.indexOf(this.model) < MODELS.length - 1) {
+          // retired, no free quota (left) on this model, or refused for another reason: each free
+          // model has its own allowance, so try the next one
+          const nextModel = fail.code === 'model' || fail.code === 'quota-model' || fail.code === 'rate-other' || (fail.code === 'rate' && fail.daily);
+          if (nextModel && MODELS.indexOf(this.model) < MODELS.length - 1) {
             this.model = MODELS[MODELS.indexOf(this.model) + 1];
             this.lastId = null; fail = null; continue;
           }

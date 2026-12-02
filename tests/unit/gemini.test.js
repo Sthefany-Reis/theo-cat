@@ -112,7 +112,7 @@ test('if Google retires the model, Theo moves on to the next free one', async ()
 
 test('error descriptions', () => {
   assert.strictEqual(describeError(403, null).code, 'key');
-  assert.strictEqual(describeError(429, null).code, 'rate-minute');
+  assert.strictEqual(describeError(429, null).code, 'rate-other');
   assert.strictEqual(describeError(500, null).code, 'down');
   assert.strictEqual(describeError(404, null, 'x').code, 'model');
 });
@@ -198,7 +198,7 @@ test('“too many requests” is read properly: no free quota on a model, per mi
     return new Response(docStream('Hi there!', []), { status: 200 });
   } });
   assert.deepStrictEqual(await chat.send('hi'), { ok: true, stopped: false });
-  assert.deepStrictEqual(models, [MODELS[0], MODELS[1]]);
+  assert.deepStrictEqual([...new Set(models)], [MODELS[0], MODELS[1]], 'tried without search, then the next model');
 
   // too many in a minute: no model change, a "try again in N seconds" message, not a daily limit
   models = [];
@@ -220,6 +220,27 @@ test('“too many requests” is read properly: no free quota on a model, per mi
   } });
   const d = await chat.send('hi');
   assert.strictEqual(d.code, 'rate'); assert.strictEqual(d.daily, true);
-  assert.deepStrictEqual(models, MODELS, 'every free model was tried first');
+  assert.deepStrictEqual([...new Set(models)], MODELS, 'every free model was tried first');
   assert.ok(!/Claude/.test(d.message), 'no mention of Claude any more');
+});
+
+test('an unexplained “too many”: answer without search first, then other models, and say what Google said', async () => {
+  const sent = [];
+  let chat = new GeminiChat({ keys: { key: 'k', hasKey: true }, fetchImpl: async (u, o) => {
+    const b = JSON.parse(o.body); sent.push([b.model, !!b.tools]);
+    if (b.tools) return new Response(JSON.stringify({ error: { code: 429, message: 'Resource has been exhausted (e.g. check quota).', status: 'RESOURCE_EXHAUSTED' } }), { status: 429 });
+    return new Response(docStream('Sunny in Nottingham.', []), { status: 200 });
+  } });
+  assert.deepStrictEqual(await chat.send('weather?'), { ok: true, stopped: false });
+  assert.deepStrictEqual(sent, [[MODELS[0], true], [MODELS[0], false]], 'same model, without search');
+  await chat.send('and Sunday?');
+  assert.deepStrictEqual(sent.at(-1), [MODELS[0], false], 'search rests for a while instead of failing every time');
+
+  const logs = [];
+  chat = new GeminiChat({ keys: { key: 'k', hasKey: true }, log: (w, m) => logs.push(m), fetchImpl: async () =>
+    new Response(JSON.stringify({ error: { code: 429, message: 'Something unusual happened.', status: 'RESOURCE_EXHAUSTED' } }), { status: 429 }) });
+  const r = await chat.send('hi');
+  assert.strictEqual(r.code, 'rate-other');
+  assert.match(r.message, /Something unusual happened/);
+  assert.ok(logs.length >= MODELS.length && logs.every(l => !/\bk\b.*key|x-goog-api-key/.test(l)), 'Google’s replies are logged, never the key');
 });
