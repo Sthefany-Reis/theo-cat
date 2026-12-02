@@ -111,7 +111,7 @@ class Cat {
   }
 
   isBusy() { // moving or animating fast -> main loop runs at ~60 fps, else ~25 fps
-    return Math.abs(this.vx) > 1 || this.fade < 1 || this.mouseDown ||
+    return Math.abs(this.vx) > 1 || this.fade < 1 || this.mouseDown || this.hovering ||   // the mouse is on him: be quick to catch a press
       ['Airborne', 'Dragged', 'Chase', 'Crouch', 'Land', 'ToyChase', 'ToyPlay', 'Dance'].includes(this.state) ||
       (this.toy && this.toy.enabled && (this.toy.held || this.toy.speed > 1));
   }
@@ -129,7 +129,7 @@ class Cat {
 
     if (this.mouseDown) {
       // moving the mouse while holding him, or just holding him for a moment, picks him up
-      if (this.state !== 'Dragged' && (dist(cursor, this.downPos) > 6 || now - this.downAt > 0.35)) {
+      if (this.state !== 'Dragged' && (dist(cursor, this.downPos) > 6 || now - this.downAt > 0.25)) {
         this.chaseUntil = 0; this.chasePaw = false; this.playAfterSit = false;
         this.goTo('Dragged');
       }
@@ -200,7 +200,7 @@ class Cat {
         if (this.stateT > this.stateDur) {
           const r = Math.random();
           if (r < 0.25) this.goTo('Play', rand(2.5, 6));
-          else if (this.energy < 45 && r < 0.7) this.goTo('LieDown');
+          else if (this.energy < 45 && r < 0.7 && !(this.music && !this.quiet)) this.goTo('LieDown');
           else this.goTo('StandUp');
         }
         break;
@@ -318,7 +318,7 @@ class Cat {
       this.quiet ? 0 : 14 * e,                         // 1 zoomies (run)
       16,                                              // 2 sit for a while
       8 * e,                                           // 3 sit and play
-      3 + 45 * tired * tired + (isNight() ? 25 : 0),   // 4 nap
+      this.music && !this.quiet ? 0 : 3 + 45 * tired * tired + (isNight() ? 25 : 0),   // 4 nap (not while music plays)
       5,                                               // 5 stretch
       5 * e,                                           // 6 hop
       cursorNearby && !this.quiet ? 12 * e : 0,        // 7 hunt the cursor
@@ -413,6 +413,22 @@ class Cat {
     this.toyBats = 0;
     this.goTo('Sitting', rand(2, 4));
   }
+  // While he plays with it in his drawings, is a press on the ball in his paws? Then you get the
+  // ball (he lets go of it) instead of picking him up.
+  takeDrawnBall(c) {
+    const toy = this.toy;
+    if (this.state !== 'ToyPlay' || !toy || !toy.hidden || !this.sheet || !this.sheet.toyBall) return false;
+    const name = this.toyStage === 'B' ? 'toyB' : 'toyA';
+    const b = this.sheet.toyBall[name] && this.sheet.toyBall[name][this.player.index];
+    if (!b) return false;
+    const bx = this.x + this.facing * b[0] * this.scale, by = this.y + b[1] * this.scale;
+    const reach = Math.max(toy.r, (b[2] || 10) * this.scale) + 22;
+    if (Math.hypot(c.x - bx, c.y - by) > reach) return false;
+    toy.hidden = false; toy.place(bx); toy.vx = toy.vy = 0;
+    this.toyStage = ''; this.toyBats = 0;
+    this.goTo('Idle', rand(1, 2));
+    return true;
+  }
   // The real ball comes back where the drawn one is (also if he's interrupted, e.g. picked up).
   releaseToy(name, frame) {
     const toy = this.toy;
@@ -459,7 +475,7 @@ class Cat {
     const r = Math.random();
     if (this.music && !this.focusing && !this.quiet && r < 0.85 && this.startDance()) return;                          // a little dance
     if (toyFree && r < 0.2) { this.toyHome = true; this.toyBats = 1; this.goTo('ToyChase'); return; }   // a lazy pat
-    if (this.focusing || r < 0.65) this.goTo('LieDown');                   // focus time: a proper nap
+    if (this.focusing || (r < 0.65 && !(this.music && !this.quiet))) this.goTo('LieDown');   // focus time: a proper nap (no naps through the music otherwise)
     else if (r < 0.92) this.goTo('SitDown');
     else this.goTo('Stretch');
   }
@@ -672,14 +688,13 @@ class Cat {
     this.clickTimes = this.clickTimes.filter(t => now - t <= 2.5);
     this.clickTimes.push(now);
     const s = this.state;
-    if (s === 'Airborne' || s === 'Crouch' || s === 'Land') return;
-
-    if (this.notices.length) {           // a reminder is showing: this click means "got it"
+    if (this.notices.length) {           // a reminder is showing: this click means "got it" (whatever he's doing)
       this.notices.shift();
       this.clickTimes = [];
       this.spawnHeart();
       return;
     }
+    if (s === 'Airborne' || s === 'Crouch' || s === 'Land') return;
 
     if (this.clickTimes.length >= 4) { this.clickTimes = []; this.spawnBang(); this.runAwayFromCursor(); return; } // too much!
 
@@ -810,6 +825,29 @@ class Cat {
   windowBox() { // the cat's drawing box in screen DIPs (sprite + headroom)
     const sc = this.scale, s = this.sheet;
     return { x: this.x - s.frameW * sc / 2, y: this.y - (HEAD + s.footY) * sc, w: s.frameW * sc, h: (s.frameH + HEAD) * sc };
+  }
+
+  // Where a press counts as "on Theo": his body with a little margin, so a press near his edge
+  // (which moves from frame to frame) still catches him, plus the reminder tag above him.
+  hitRect() {
+    const r = this.catRect(), m = 10 * Math.max(0.6, this.scale);
+    return { x: r.x - m, y: r.y - m, w: r.w + 2 * m, h: r.h + 2 * m };
+  }
+  // The reminder tag drawn above him (a generous estimate of what the renderer draws), or null.
+  noticeRect() {
+    if (!this.notices.length) return null;
+    const r = this.catRect(), f = Math.max(11, 21 * this.scale);
+    const text = this.notices[0] + (this.notices.length > 1 ? `  (+${this.notices.length - 1})` : '');
+    const w = Math.max(text.length * 0.62 * f, 21 * 0.45 * f) + 1.1 * f + 12;
+    let bottom = r.y - 2;
+    if (this.label) bottom -= f * 1.5 + 4;
+    const h = f * 2.4 + 8;
+    return { x: r.x + r.w / 2 - w / 2, y: bottom - h, w, h: h + 4 };
+  }
+  // Is a screen point on Theo or on his reminder tag?
+  isOver(c) {
+    const has = (r) => r && c.x >= r.x && c.x < r.x + r.w && c.y >= r.y && c.y < r.y + r.h;
+    return has(this.hitRect()) || has(this.noticeRect());
   }
 
   catRect() { // opaque area of the current frame, in screen DIPs

@@ -25,7 +25,8 @@ test('a question streams back an answer, sent the documented way', async () => {
   assert.strictEqual(req.body.model, MODELS[0]);
   assert.strictEqual(req.body.stream, true);
   assert.strictEqual(req.body.input, 'What is a pointer?');
-  assert.ok(/no web access/.test(req.body.system_instruction));
+  assert.ok(/search Google/.test(req.body.system_instruction));
+  assert.deepStrictEqual(req.body.tools, [{ type: 'google_search' }], 'Gemini may search Google when it needs to');
   assert.ok(events.filter(e => e[0] === 'update').length > 3, 'the window is updated as words arrive');
   assert.deepStrictEqual(events.filter(e => e[0] === 'busy').map(e => e[1]), [true, false]);
   await mock.close();
@@ -114,4 +115,73 @@ test('error descriptions', () => {
   assert.strictEqual(describeError(429, null).code, 'rate');
   assert.strictEqual(describeError(500, null).code, 'down');
   assert.strictEqual(describeError(404, null, 'x').code, 'model');
+});
+
+// Google's documented stream: a hidden "thought" step, then the answer, whose first words come
+// with the step's start (a short answer can come entirely there).
+const docStream = (startText, deltas) => [
+  ['interaction.created', { interaction: { id: 'int_xyz', status: 'in_progress' }, event_type: 'interaction.created' }],
+  ['step.start', { index: 0, step: { type: 'thought', signature: 'abc' }, event_type: 'step.start' }],
+  ['step.stop', { index: 0, event_type: 'step.stop' }],
+  ['step.start', { index: 1, step: { type: 'model_output', content: startText ? [{ type: 'text', text: startText }] : [] }, event_type: 'step.start' }],
+  ...deltas.map(t => ['step.delta', { index: 1, delta: { type: 'text', text: t }, event_type: 'step.delta' }]),
+  ['step.stop', { type: 'step.stop', index: 1, status: 'done' }],
+  ['interaction.completed', { type: 'interaction.completed', interaction: { id: 'int_xyz', status: 'completed' } }],
+].map(([e, d]) => `event: ${e}\ndata: ${JSON.stringify(d)}\n\n`).join('');
+
+test('the first words that come with a step’s start are kept (and a whole short answer)', async () => {
+  for (const [start, deltas, want] of [['Once upon', [' a time...'], 'Once upon a time...'], ['Hi! 🐾', [], 'Hi! 🐾']]) {
+    const chat = new GeminiChat({ keys: { key: 'k', hasKey: true }, fetchImpl: async () => new Response(docStream(start, deltas), { status: 200 }) });
+    const r = await chat.send('hello');
+    assert.deepStrictEqual(r, { ok: true, stopped: false });
+    assert.strictEqual(chat.view()[1].text, want);
+    assert.strictEqual(chat.lastId, 'int_xyz');
+  }
+});
+
+test('an answer that finishes with no words is reported, not shown as an empty bubble', async () => {
+  const chat = new GeminiChat({ keys: { key: 'k', hasKey: true }, fetchImpl: async () => new Response(docStream('', []), { status: 200 }) });
+  const r = await chat.send('hello');
+  assert.strictEqual(r.ok, false);
+  assert.ok(/empty answer/.test(r.message));
+  assert.strictEqual(chat.view().length, 0);
+});
+
+test('a searched answer: the search itself stays hidden, the answer shows with its sources', async () => {
+  const ev = (e, d) => `event: ${e}\ndata: ${JSON.stringify(Object.assign({ event_type: e }, d))}\n\n`;
+  const stream = [
+    ev('interaction.created', { interaction: { id: 'int_s' } }),
+    ev('step.start', { index: 0, step: { type: 'google_search_call', content: [{ type: 'text', text: 'UEFA Euro 2024 winner' }] } }),
+    ev('step.stop', { index: 0 }),
+    ev('step.start', { index: 1, step: { type: 'google_search_result', content: [{ type: 'text', text: 'Spain won Euro 2024...' }] } }),
+    ev('step.delta', { index: 1, delta: { type: 'text', text: 'more raw results' } }),
+    ev('step.stop', { index: 1 }),
+    ev('step.start', { index: 2, step: { type: 'model_output', content: [{ type: 'text', text: 'Spain won Euro 2024', annotations: [{ type: 'url_citation', url: 'https://www.aljazeera.com/euro', title: 'aljazeera.com' }] }] } }),
+    ev('step.delta', { index: 2, delta: { type: 'text', text: ', beating England 2-1.' } }),
+    ev('step.stop', { index: 2 }),
+    ev('interaction.completed', { interaction: { id: 'int_s' } }),
+  ].join('');
+  const seen = [];
+  const chat = new GeminiChat({ keys: { key: 'k', hasKey: true }, emit: () => seen.push(chat.view().at(-1)), fetchImpl: async () => new Response(stream, { status: 200 }) });
+  const r = await chat.send('Who won Euro 2024?');
+  assert.deepStrictEqual(r, { ok: true, stopped: false });
+  const text = chat.view()[1].text;
+  assert.ok(text.startsWith('Spain won Euro 2024, beating England 2-1.'), text);
+  assert.ok(!/UEFA Euro 2024 winner|raw results/.test(text), 'the search query and raw results are not shown');
+  assert.ok(text.includes('[aljazeera.com](https://www.aljazeera.com/euro)'), 'sources are listed');
+  assert.ok(seen.some(m => m && m.searching), 'the window could say Theo is searching');
+});
+
+test('if this key can’t use Google Search, Theo answers without it (and stops asking for it)', async () => {
+  const bodies = [];
+  const chat = new GeminiChat({ keys: { key: 'k', hasKey: true }, fetchImpl: async (u, o) => {
+    const b = JSON.parse(o.body); bodies.push(b);
+    if (b.tools) return new Response(JSON.stringify({ error: { message: 'Tool google_search is not supported for this model.' } }), { status: 400 });
+    return new Response(docStream('Hello!', []), { status: 200 });
+  } });
+  assert.deepStrictEqual(await chat.send('hi'), { ok: true, stopped: false });
+  assert.strictEqual(chat.view()[1].text, 'Hello!');
+  assert.deepStrictEqual(bodies.map(b => !!b.tools), [true, false]);
+  await chat.send('again');
+  assert.strictEqual(bodies.at(-1).tools, undefined);
 });

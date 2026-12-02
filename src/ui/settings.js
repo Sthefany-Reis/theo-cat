@@ -17,18 +17,14 @@ function render(s) {
   if (!s) return;
   options($('size'), s.choices.sizes, v => v);
   options($('coat'), s.choices.coats);
-  options($('focusMinutes'), s.choices.focusMinutes, v => `${v} minutes`);
-  options($('breakMinutes'), s.choices.breakMinutes, v => `${v} minutes`);
-  options($('breakNudge'), s.choices.breakNudge, v => v ? `every ${v} minutes` : 'Off');
   const v = s.values;
   for (const k of ['size', 'coat', 'restSide']) $(k).value = v[k];
-  $('focusMinutes').value = String(v.focusMinutes);
-  $('breakNudge').value = String(v.breakNudge);
+  for (const k of ['focusMinutes', 'breakNudge']) if (document.activeElement !== $(k)) $(k).value = String(v[k]);
   $('remCount').textContent = `(${s.reminders})`;
   $('taken').classList.toggle('hide', !(s.shortcutTaken && s.shortcutTaken.length));
   $('taken').firstElementChild.textContent = s.shortcutTaken && s.shortcutTaken.length ? `⚠ ${s.shortcutTaken.join(' and ')} ${s.shortcutTaken.length > 1 ? 'are' : 'is'} already used by another app, so ${s.shortcutTaken.length > 1 ? 'they don’t' : 'it doesn’t'} work for Theo.` : '';
-  $('breakMinutes').value = String(v.breakMinutes);
-  for (const k of ['chase', 'toy', 'startWithWindows', 'musicReacts', 'nowPlaying', 'quiet', 'shortcuts']) $(k).checked = !!v[k];
+  if (document.activeElement !== $('breakMinutes')) $('breakMinutes').value = String(v.breakMinutes);
+  for (const k of ['chase', 'toy', 'startWithWindows', 'musicReacts', 'nowPlaying', 'quiet', 'shortcuts', 'sounds']) $(k).checked = !!v[k];
   $('nowPlaying').disabled = !v.musicReacts;
   $('keyState').textContent = s.hasKey ? 'Saved ✓ (encrypted on this computer)' : 'Not added yet';
   $('recentCount').textContent = `(${s.recentCount} saved)`;
@@ -36,21 +32,25 @@ function render(s) {
   $('version').textContent = s.version;
 }
 
-function said(text) {
+function said(text, problem) {
   $('msg').textContent = text;
-  $('msg').className = 'msg ok';
+  $('msg').className = problem ? 'msg err' : 'msg ok';
   clearTimeout(said.t);
-  said.t = setTimeout(() => $('msg').classList.add('hide'), 1800);
+  said.t = setTimeout(() => $('msg').classList.add('hide'), problem ? 4000 : 1800);
 }
 
 async function set(key, value) {
   const r = await call('settings:set', { key, value });
   render(r);
-  said(r && r.ok ? 'Saved ✓' : 'That couldn’t be changed.');
+  const range = r && r.choices && r.choices.minutes && r.choices.minutes[key];
+  if (r && r.ok) said('Saved ✓');
+  else if (range) said(`Type a number of minutes from ${range[0]} to ${range[1]}.`, true);
+  else said('That couldn’t be changed.', true);
 }
 
 for (const k of ['size', 'coat', 'restSide', 'focusMinutes', 'breakMinutes', 'breakNudge']) $(k).addEventListener('change', e => set(k, e.target.value));
-for (const k of ['chase', 'toy', 'startWithWindows', 'musicReacts', 'nowPlaying', 'quiet', 'shortcuts']) $(k).addEventListener('change', e => set(k, e.target.checked));
+for (const k of ['focusMinutes', 'breakMinutes', 'breakNudge']) $(k).addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(); });
+for (const k of ['chase', 'toy', 'startWithWindows', 'musicReacts', 'nowPlaying', 'quiet', 'shortcuts', 'sounds']) $(k).addEventListener('change', e => set(k, e.target.checked));
 $('openFocus').onclick = () => call('settings:open-focus');
 $('openReminders').onclick = () => call('settings:open-reminders');
 $('openAsk').onclick = () => call('settings:open-ask');

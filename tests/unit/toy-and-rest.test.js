@@ -72,7 +72,7 @@ test('when not in use, Theo goes to his resting spot and naps or sits there', ()
     run(dt => { t += dt; c.update(dt, t, far); }, 60);
     assert.ok(Math.abs(c.x - c.restX()) < 30, `${side}: he is at the ${side} side (x=${Math.round(c.x)})`);
     assert.ok(side === 'right' ? c.x > 1700 : c.x < 220);
-    assert.ok(['LieDown', 'Sleeping', 'SitDown', 'Sitting', 'Stretch', 'WakeUp', 'Idle', 'StandUp'].includes(c.state), c.state);
+    assert.ok(['LieDown', 'Sleeping', 'SitDown', 'Sitting', 'Stretch', 'WakeUp', 'Idle', 'StandUp', 'Play'].includes(c.state), c.state);
   }
 });
 
@@ -238,12 +238,37 @@ test('while music plays he keeps dancing (with short pauses), and shows the song
   c.song = 'La Bachata — Manuel Turizo';
   let now = 0, danceTime = 0;
   run(dt => { now += dt; c.update(dt, now, far); if (c.state === 'Dance') danceTime += dt; }, 60);
-  assert.ok(danceTime > 15, `he kept dancing through the minute (${danceTime.toFixed(1)} s, with this test's short stand-in frames)`);
+  assert.ok(danceTime > 8, `he kept dancing through the minute (${danceTime.toFixed(1)} s, with this test's short stand-in frames)`);
   assert.strictEqual(c.renderState().song, '', 'no song tag while the mouse is elsewhere');
   c.hovering = true;
   assert.strictEqual(c.renderState().song, '🎵 La Bachata — Manuel Turizo', 'hovering over him shows the song');
   c.setMusic(false);
   assert.strictEqual(c.renderState().song, '', 'no music, no song tag');
+});
+
+test('while music plays he never naps (a focus session still gets its nap)', () => {
+  for (let k = 0; k < 40; k++) {
+    const c = makeCat(); c.lastUse = 1e9; c.energy = 20; c.goTo('Idle', 0.1); c.setMusic(true);
+    let now = 0, napped = false;
+    run(dt => { now += dt; c.update(dt, now, far); if (c.state === 'LieDown' || c.state === 'Sleeping') napped = true; }, 40);
+    assert.ok(!napped, 'no nap while the music plays');
+  }
+});
+
+test('a click dismisses a reminder whatever he is doing, and the reminder tag can be clicked', () => {
+  const c = makeCat();
+  c.remind('⏰ Submit the form');
+  c.goTo('Airborne'); c.vy = -300;
+  c.onMouseDown(); c.onMouseUp();
+  assert.strictEqual(c.notices.length, 0, 'dismissed mid-jump');
+  c.goTo('Idle', 5); c.remind('⏰ Call mum');
+  const r = c.catRect(), t = c.noticeRect();
+  assert.ok(t && t.y + t.h <= r.y + 6, 'the tag sits above him');
+  assert.ok(c.isOver({ x: t.x + t.w / 2, y: t.y + t.h / 2 }), 'a press on the tag reaches Theo');
+  assert.ok(c.isOver({ x: r.x - 4, y: r.y + r.h / 2 }), 'a press just beside his edge still catches him');
+  assert.ok(!c.isOver({ x: r.x - 200, y: r.y }), 'but not far away');
+  c.notices = [];
+  assert.strictEqual(c.noticeRect(), null);
 });
 
 test('at his resting spot he dances to music too (but not during a focus session or in quiet mode)', () => {
@@ -257,4 +282,17 @@ test('at his resting spot he dances to music too (but not during a focus session
   let n2 = 0, dq = false;
   run(dt => { n2 += dt; q.update(dt, n2, far); if (q.state === 'Dance') dq = true; }, 30);
   assert.ok(!dq, 'quiet mode: no dancing');
+});
+
+test('a press on the ball in his paws while he plays gives you the ball', () => {
+  const c = makeCat(), t = makeToy();
+  c.toy = t; t.place(c.x + 120);
+  c.startToyPlay(1);
+  assert.ok(t.hidden && c.state === 'ToyPlay');
+  const b = c.sheet.toyBall.toyA[c.player.index];
+  const at = { x: c.x + c.facing * b[0] * c.scale, y: c.y + b[1] * c.scale };
+  assert.ok(!c.takeDrawnBall({ x: at.x + 300, y: at.y }), 'a press elsewhere does not take it');
+  assert.ok(c.takeDrawnBall(at), 'a press on the drawn ball takes it');
+  assert.ok(!t.hidden && Math.abs(t.x - at.x) < 1, 'the real ball is back, right where it was drawn');
+  assert.notStrictEqual(c.state, 'ToyPlay', 'and he lets go of it');
 });

@@ -18,10 +18,10 @@ time from the menu (**❓ How to use Theo…**).
 |---|---|
 | 💬 **Ask Theo…** | Theo's own chat: type a question and the answer appears right there (see below). |
 | 🎵 **Music…** | What's playing in Spotify, the app or the website (open.spotify.com in Chrome, Edge, Firefox…), with Play/Pause, Previous, Next and buttons to open the app or the website. No login: it reads Windows' media controls. Windows only says which browser is playing, not which site, so while the app isn't playing, music from a browser is shown. Music keeps playing while you chat. While music plays, notes float up and Theo dances (most of the time, even at his resting spot; not during a focus session); hover the mouse over him to see the song's name, and a new song gets a "now playing" bubble (both can be switched off in Settings). |
-| ⏱ **Focus timer…** | A focus session (25 minutes by default): a small clock floats above Theo while he naps beside you; then wakes up, stretches and a Windows notification says it's break time (5 minutes). Pause, skip the break or stop any time; the card counts today's sessions. |
-| ⏰ **Reminders…** | “at 3pm submit the form”, “in 20 minutes take the washing out”, “tomorrow at 9 book the dentist” (or type “remind me …” in Ask Theo). When it’s due, Theo gets up, a yellow tag with the reminder stays above him until you click him, and a notification appears. Saved on this computer; ones missed while Theo wasn’t running arrive when he starts, marked as missed. |
+| ⏱ **Focus timer…** | A focus session (25 minutes by default): a small clock floats above Theo while he naps beside you; then wakes up, stretches, meows and a Windows notification says it's break time (5 minutes). Pause, skip the break or stop any time; the card counts today's sessions. |
+| ⏰ **Reminders…** | “at 3pm submit the form”, “in 20 minutes take the washing out”, “tomorrow at 9 book the dentist” (or type “remind me …” in Ask Theo). When it’s due, Theo gets up, a yellow tag with the reminder stays above him until you click him (or the tag), he meows, and a notification appears. Saved on this computer; ones missed while Theo wasn’t running arrive when he starts, marked as missed. |
 | 🤫 **Quiet mode** | Theo calms right down: no chasing, zoomies, dancing, music notes, song names, toy play or break nudges (reminders still come). |
-| ⚙ **Settings…** | Everything in one place: size, coat, chase, toy, resting spot, Start with Windows, focus and break lengths, music reactions, your Gemini key and recent questions. Changes apply straight away. |
+| ⚙ **Settings…** | Everything in one place: size, coat, chase, toy, resting spot, Start with Windows, focus and break lengths (typed in minutes), music reactions, your Gemini key and recent questions. Theo's meow for reminders and the focus timer can be switched off here. Changes apply straight away. |
 | 🧶 **Toy** *(in Settings)* | His ball of yarn (on by default). He bats it about now and then; click it to flick it, or drag and throw it, and he'll chase it. Untick to put it away. |
 | **Resting spot** *(in Settings)* | Where he settles when you haven't used him for 2 minutes (no clicks, petting, menus, Ask Theo or Music): **Right side** (default), **Left side**, or **Anywhere** to let him roam. Using him again wakes him up. |
 | *(on Theo himself)* | Click him and he reacts. **Press and hold** to pick him up and move him; let go to drop or throw him. When he's asleep, a single click just makes him stir: **double-click** to wake him up. |
@@ -34,7 +34,7 @@ time from the menu (**❓ How to use Theo…**).
 
 ## Gentle break nudges
 
-Off by default. In Settings, choose every 20, 30, 45 or 60 minutes: after that much use, Theo stretches
+Off by default (0). In Settings, type how often in minutes (for example 20): after that much use, Theo stretches
 and suggests looking away for 20 seconds. Time away from the computer (5 minutes without typing or
 moving the mouse) counts as a break, and focus sessions have their own breaks.
 
@@ -60,7 +60,7 @@ anyone with it could use your free quota under your Google account.
 **Good to know.** Your questions go to Google to be answered. On the free tier, Google may use them
 to improve its products, so leave out anything private. The free tier has limits per minute and per
 day (Theo explains when you hit one and puts your question back; a note under the box shows today's questions and when the limit resets, with a link to your exact limits in AI Studio), Google requires users to be 18 or
-over, and the free tier isn't offered in every country. Gemini here has no web access. Theo uses
+over, and the free tier isn't offered in every country. When Gemini isn't sure of something (news, prices, opening times, recent facts) it **searches Google** with Gemini's own Google Search tool and lists its sources under the answer ("Theo is searching Google…" shows meanwhile); if your key can't use search, Theo simply answers without it. Theo uses
 Gemini 4 Hydrogen and moves to another free model if Google retires it. The chat shows answers as
 text only (never runs anything in them). Recent questions are saved on this computer only
 (`ask-recent.json`), and **Clear** in a new chat deletes them.

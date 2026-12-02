@@ -185,6 +185,8 @@ body.need-key .chat-head .chat-only { display: none; }
 .settings-window .field > span { flex: 1; }
 .settings-window .field.check { cursor: pointer; }
 .settings-window select { font: inherit; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+.settings-window .minutes { white-space: nowrap; color: var(--muted); }
+.settings-window input[type=number] { font: inherit; width: 64px; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); text-align: right; }
 .settings-window input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); }
 .settings-window .msg { position: sticky; bottom: 0; text-align: center; color: var(--ok); }
 

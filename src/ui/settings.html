@@ -29,8 +29,9 @@
 
       <section id="calm">
         <h2><span aria-hidden="true">&#x1F92B;</span> Calm and breaks</h2>
+        <label class="field check"><span>Theo meows for reminders and the focus timer</span><input type="checkbox" id="sounds" data-t="sounds"></label>
         <label class="field check"><span>Quiet mode <small class="muted">(no chasing, dancing, music notes, song names or toy play)</small></span><input type="checkbox" id="quiet" data-t="quiet"></label>
-        <div class="field"><span>Gentle break nudges <small class="muted">(Theo stretches: rest your eyes)</small></span><select id="breakNudge" data-t="breakNudge"></select></div>
+        <div class="field"><span>Gentle break nudges every <small class="muted">(Theo stretches: rest your eyes. 0 = off)</small></span><span class="minutes"><input type="number" id="breakNudge" data-t="breakNudge" min="0" max="240" step="1" inputmode="numeric"> min</span></div>
       </section>
 
       <section id="reminders">
@@ -46,8 +47,8 @@
 
       <section id="focus">
         <h2><span aria-hidden="true">&#x23F1;&#xFE0F;</span> Focus timer</h2>
-        <div class="field"><span>Focus for</span><select id="focusMinutes" data-t="focusMinutes"></select></div>
-        <div class="field"><span>Then a break of</span><select id="breakMinutes" data-t="breakMinutes"></select></div>
+        <div class="field"><span>Focus for <small class="muted">(1–240)</small></span><span class="minutes"><input type="number" id="focusMinutes" data-t="focusMinutes" min="1" max="240" step="1" inputmode="numeric"> min</span></div>
+        <div class="field"><span>Then a break of <small class="muted">(1–120)</small></span><span class="minutes"><input type="number" id="breakMinutes" data-t="breakMinutes" min="1" max="120" step="1" inputmode="numeric"> min</span></div>
         <div class="field"><span class="muted">Theo naps beside you while you focus.</span><button class="b sm" id="openFocus" data-t="open-focus">Open the timer…</button></div>
       </section>
 

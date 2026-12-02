@@ -6,5 +6,6 @@ contextBridge.exposeInMainWorld('theoOverlay', {
   onOrigin: cb => ipcRenderer.on('origin', (_e, area) => cb(area)),
   onSheet: cb => ipcRenderer.on('sheet', (_e, sheet) => cb(sheet)),
   onState: cb => ipcRenderer.on('state', (_e, state) => cb(state)),
+  onChime: cb => ipcRenderer.on('chime', (_e, kind) => cb(kind)),
   mouse: type => ipcRenderer.send('mouse', type),
 });

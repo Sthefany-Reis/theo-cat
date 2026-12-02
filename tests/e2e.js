@@ -256,6 +256,7 @@ async function extrasFlow() {
   check((await main(app, () => global.__theo.focus.phase)) === 'break', 'when focus time is up, the break starts by itself');
   check(/^☕ [45]:\d\d$/.test(await main(app, () => global.__theo.cat.renderState().label)), '…and the clock above him shows the break');
   check((await main(app, () => global.__theo.notices.at(-1).title)) === 'Time for a break! 🐾', '…with a Windows notification');
+  check((await main(app, () => global.__theo.chimes.at(-1))) === 'focus', '…and Theo meows');
   check(!(await main(app, () => global.__theo.cat.focusing)) && ['WakeUp', 'Stretch', 'Idle'].includes(await main(app, () => global.__theo.cat.state)), '…and Theo wakes up and stretches');
   await checkWait(async () => /Break/.test(await fp.textContent('[data-t=phase]')) && /4:5\d|5:00/.test(await fp.textContent('[data-t=clock]')), 'the card counts down the 5-minute break');
   await shot(fp, '07-focus-break');
@@ -307,9 +308,14 @@ async function extrasFlow() {
   await sp.selectOption('[data-t=size]', 'Large');
   await checkWait(async () => (await main(app, () => global.__theo.settings().size)) === 'Large' && (await main(app, () => global.__theo.cat.scale)) === 0.8, 'changing Size takes effect straight away');
   await sp.selectOption('[data-t=size]', 'Medium');
-  await sp.selectOption('[data-t=focusMinutes]', '45');
-  await sp.selectOption('[data-t=breakMinutes]', '10');
+  await sp.fill('[data-t=focusMinutes]', '45'); await sp.press('[data-t=focusMinutes]', 'Enter');
+  await sp.fill('[data-t=breakMinutes]', '10'); await sp.press('[data-t=breakMinutes]', 'Enter');
   await checkWait(async () => /45 min focus · 10 min break/.test(await fp.textContent('[data-t=lengths]')), 'focus and break lengths change (and the focus card follows)');
+  await sp.fill('[data-t=focusMinutes]', '37'); await sp.press('[data-t=focusMinutes]', 'Enter');
+  await checkWait(async () => (await main(app, () => global.__theo.settings().focusMinutes)) === 37, 'any number of minutes can be typed (37)');
+  await sp.fill('[data-t=focusMinutes]', '0'); await sp.press('[data-t=focusMinutes]', 'Enter');
+  await checkWait(async () => /from 1 to 240/.test(await sp.textContent('#msg')) && (await main(app, () => global.__theo.settings().focusMinutes)) === 37 && (await sp.inputValue('[data-t=focusMinutes]')) === '37',
+    'a number out of range is refused, with a clear message, and the box goes back');
   await sp.uncheck('[data-t=toy]');
   await checkWait(async () => !(await main(app, () => global.__theo.toy.enabled)) && (await main(app, () => global.__theo.settings().toy)) === false, 'the toy can be switched off here');
   await sp.check('[data-t=toy]');
@@ -351,6 +357,7 @@ async function extrasFlow() {
   await checkWait(async () => (await rp.locator('[data-t=remind-item]').count()) === 0, 'a reminder can be removed');
   await main(app, () => { const c = global.__theo.cat; c.goTo('Sleeping', 999); global.__theo.reminders().add(Date.now() + 200, 'Submit the form'); });
   await checkWait(async () => (await main(app, () => (global.__theo.notices.at(-1) || {}).body)) === 'Submit the form', 'when it’s time, a Windows notification shows the reminder', 5000);
+  check((await main(app, () => global.__theo.chimes.at(-1))) === 'reminder', '…and Theo meows');
   check((await main(app, () => global.__theo.cat.renderState().notice)) === '⏰ Submit the form' && !['Sleeping', 'LieDown'].includes(await main(app, () => global.__theo.cat.state)),
     '…and Theo wakes up and shows it above his head');
   await sleep(12000);

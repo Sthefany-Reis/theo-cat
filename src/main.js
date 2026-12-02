@@ -52,6 +52,9 @@ const opened = [];          // test mode: links that would have been opened
 // more CPU than simply drawing one small sprite in software (measured: ~730 MB/17% vs ~400 MB/10%).
 if (process.platform === 'win32') app.disableHardwareAcceleration();
 
+// Theo's chime plays without a click first (it's his own sound, at a reminder or the focus timer).
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+
 if (!app.requestSingleInstanceLock()) {
   app.quit(); // only one cat at a time
 } else {
@@ -83,7 +86,7 @@ function loadSettings() {
     focusMinutes: 25, breakMinutes: 5, musicReacts: true, nowPlaying: true,
     shortcuts: true,     // Ctrl+Alt+T opens Ask Theo from anywhere
     quiet: false,        // quiet mode: no chasing, music notes, dancing, song names or toy play
-    breakNudge: 0 };     // gentle "look away" nudges every N minutes (0 = off)
+    breakNudge: 0, sounds: true };     // gentle "look away" nudges every N minutes (0 = off)
   let s;
   try { s = Object.assign(defaults, JSON.parse(fs.readFileSync(settingsPath, 'utf8'))); }
   catch (e) { s = defaults; }
@@ -220,9 +223,9 @@ function tick() {
 }
 
 function updateClickThrough() {
-  const r = cat.catRect(), c = cat.cursor;
-  const over = cat.mouseDown || toy.held || (c.x >= r.x && c.x < r.x + r.w && c.y >= r.y && c.y < r.y + r.h) ||
-    (toy.enabled && toy.contains(c));
+  const c = cat.cursor;
+  const over = cat.mouseDown || toy.held || cat.isOver(c) ||
+    (toy.enabled && toy.contains(c, 20));
   for (const o of overlays.values()) {
     if (o.win.isDestroyed()) continue;
     const ignore = !over;
@@ -331,9 +334,19 @@ const focus = new FocusTimer();
 const notices = [];          // test mode: notifications that would have been shown
 let testLogin = false;       // test mode: "Start with Windows" without touching the real setting
 
-function notify(title, body) {
+const chimes = [];           // test mode: chimes that would have played
+// Theo's own chime ('reminder' | 'focus' | 'break'), played by one of his overlay windows.
+function chime(kind) {
+  if (settings.sounds === false) return;
+  if (TEST) chimes.push(kind);
+  const o = [...overlays.values()].find(w => w.ready && !w.win.isDestroyed());
+  if (o) o.win.webContents.send('chime', kind);
+}
+function notify(title, body, sound) {
+  if (sound) chime(sound);
   if (TEST) { notices.push({ title, body }); return; }
-  try { if (Notification.isSupported()) new Notification({ title, body, icon: APP_ICON }).show(); }
+  // with Theo's chime on, the notification itself stays silent (no double sound)
+  try { if (Notification.isSupported()) new Notification({ title, body, icon: APP_ICON, silent: !!sound && settings.sounds !== false }).show(); }
   catch (e) { logError('notify', e); }
 }
 
@@ -356,11 +369,11 @@ function focusTick() {
   const ev = focus.tick(Date.now(), settings.breakMinutes);
   if (ev === 'focus-done') {
     cat.breakTime();
-    notify('Time for a break! 🐾', `Nice work. Take ${settings.breakMinutes} minutes: stretch, have some water. Theo’s up too.`);
+    notify('Time for a break! 🐾', `Nice work. Take ${settings.breakMinutes} minutes: stretch, have some water. Theo’s up too.`, 'focus');
     refreshMenu();
   } else if (ev === 'break-done') {
     cat.spawnHeart();
-    notify('Break’s over', 'Ready for another focus session? Start it from the focus timer.');
+    notify('Break’s over', 'Ready for another focus session? Start it from the focus timer.', 'break');
     refreshMenu();
   }
   if (focus.phase !== 'idle' || ev) focusChanged();
@@ -429,7 +442,7 @@ function remindTick() {
   for (const r of reminders.due(now)) {
     const late = now - r.at > 2 * 60000 ? ` (missed: it was due ${whenText(r.at, now).replace(' today', '')})` : '';
     cat.remind('⏰ ' + r.text);
-    notify('⏰ Reminder from Theo', r.text + late);
+    notify('⏰ Reminder from Theo', r.text + late, 'reminder');
     remindChanged();
   }
 }
@@ -483,9 +496,15 @@ function nudgeTick(seconds) {
 // ---------------------------------------------------------------- settings (one place)
 const CHOICES = {
   size: Object.keys(SIZES), restSide: ['right', 'left', 'off'],
-  focusMinutes: [15, 20, 25, 30, 45, 50, 60], breakMinutes: [5, 10, 15, 20],
-  breakNudge: [0, 20, 30, 45, 60],
 };
+// Minutes you can type in Settings: [lowest, highest] (break nudges: 0 = off).
+const MINUTES = { focusMinutes: [1, 240], breakMinutes: [1, 120], breakNudge: [0, 240] };
+function minutesOk(key, value) {
+  const n = Number(value);
+  if (value === '' || value === null || !Number.isFinite(n)) return null;
+  const m = Math.round(n), [lo, hi] = MINUTES[key];
+  return m >= lo && m <= hi ? m : null;
+}
 function loginOn() { return TEST ? testLogin : app.getLoginItemSettings().openAtLogin; }
 function setLogin(on) {
   if (TEST) { testLogin = on; return; }
@@ -510,17 +529,18 @@ function applySetting(key, value) {
       if (!CHOICES.restSide.includes(value)) return false;
       settings.restSide = value; cat.restSide = value; break;
     case 'focusMinutes': case 'breakMinutes': {
-      const n = Number(value);
-      if (!CHOICES[key].includes(n)) return false;
+      const n = minutesOk(key, value);
+      if (n === null) return false;
       settings[key] = n; focusChanged(); break;
     }
     case 'musicReacts': settings.musicReacts = !!value; if (!value) cat.setMusic(false); break;
     case 'nowPlaying': settings.nowPlaying = !!value; break;
     case 'quiet': settings.quiet = !!value; cat.setQuiet(!!value); break;
+    case 'sounds': settings.sounds = !!value; if (value) chime('reminder'); break;   // a sample when switched on
     case 'shortcuts': settings.shortcuts = !!value; registerShortcuts(); break;
     case 'breakNudge': {
-      const n = Number(value);
-      if (!CHOICES.breakNudge.includes(n)) return false;
+      const n = minutesOk(key, value);
+      if (n === null) return false;
       settings.breakNudge = n; nudgeUsed = 0; break;
     }
     case 'startWithWindows': setLogin(!!value); refreshMenu(); return true;
@@ -536,9 +556,9 @@ function settingsView() {
       size: settings.size, coat: settings.coat, chase: settings.chase !== false, toy: settings.toy !== false,
       restSide: settings.restSide, focusMinutes: settings.focusMinutes, breakMinutes: settings.breakMinutes,
       musicReacts: settings.musicReacts !== false, nowPlaying: settings.nowPlaying !== false, startWithWindows: loginOn(),
-      quiet: !!settings.quiet, shortcuts: settings.shortcuts !== false, breakNudge: settings.breakNudge || 0,
+      quiet: !!settings.quiet, sounds: settings.sounds !== false, shortcuts: settings.shortcuts !== false, breakNudge: settings.breakNudge || 0,
     },
-    choices: { sizes: CHOICES.size, coats: coatPaths().map(p => ({ file: path.basename(p), name: coatName(p) })), focusMinutes: CHOICES.focusMinutes, breakMinutes: CHOICES.breakMinutes, breakNudge: CHOICES.breakNudge },
+    choices: { sizes: CHOICES.size, coats: coatPaths().map(p => ({ file: path.basename(p), name: coatName(p) })), minutes: MINUTES },
     hasKey: keys.hasKey, recentCount: recent.length, version: app.getVersion(),
     shortcutTaken: shortcutTaken.map(s => s.replace('CommandOrControl', 'Ctrl')), reminders: reminders.upcoming().length,
   };
@@ -672,7 +692,9 @@ function setupIpc() {
   ipcMain.on('mouse', (e, type) => {
     if (type === 'down') {
       const c = screen.getCursorScreenPoint();
-      if (toy.enabled && toy.contains(c) && !rectHas(cat.catRect(), c)) { toy.grab(c); cat.noteUse(); }
+      // the ball wins when the press is on it, even right beside or in front of Theo (it's the
+      // smaller target, so a press on it is meant for it), and also the ball in his paws as he plays
+      if (toy.enabled && (toy.contains(c, 20) || cat.takeDrawnBall(c))) { toy.grab(c); cat.noteUse(); }
       else cat.onMouseDown();
     } else if (type === 'up') {
       if (toy.held) toy.release(screen.getCursorScreenPoint(), cat.cursorVx, cat.cursorVy);
@@ -822,7 +844,7 @@ async function start() {
       cat, media, opened, clickMenu, handlers,
       menuLabels: () => buildMenu().items.map(i => i.label), // separators appear as ''
       settings: () => settings, hidden: () => hidden,
-      chatWin: () => chatWin, musicWin: () => musicWin, helpWin: () => helpWin, focusWin: () => focusWin, settingsWin: () => settingsWin, focus, notices, focusTick, musicPoll, applySetting, musicSongShown: () => musicShown, reminders: () => reminders, remindTick, callBack, nudgeTick, nudgeUsed: () => nudgeUsed, setTestIdle: s => { testIdle = s; }, talk, keys, usage: () => usage,
+      chatWin: () => chatWin, musicWin: () => musicWin, helpWin: () => helpWin, focusWin: () => focusWin, settingsWin: () => settingsWin, focus, notices, chimes, focusTick, musicPoll, applySetting, musicSongShown: () => musicShown, reminders: () => reminders, remindTick, callBack, nudgeTick, nudgeUsed: () => nudgeUsed, setTestIdle: s => { testIdle = s; }, talk, keys, usage: () => usage,
       recent: () => recent,
       overlaysVisible: () => [...overlays.values()].some(o => !o.win.isDestroyed() && o.win.isVisible()),
       toy, catMenuOpen: () => !!catMenu, closeCatMenu: () => { if (catMenu) catMenu.closePopup(); },
