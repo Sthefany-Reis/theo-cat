@@ -94,12 +94,14 @@ function measureBounds(s, px, width) {
   }
   // Feet baseline = lowest opaque row of the standing (idle) frames.
   const idleRow = s.anims.idle ? s.anims.idle.row : 0;
-  s.footY = 0;
+  s.footY = 0; s.headY = s.frameH;
   for (let c = 0; c < s.columns; c++) {
     const b = s.bounds[idleRow][c];
     s.footY = Math.max(s.footY, b.y + b.h);
+    s.headY = Math.min(s.headY, b.y);       // top of his head when standing
   }
   if (!s.footY) s.footY = s.frameH;
+  if (s.headY >= s.footY) s.headY = 0;
 }
 
 // Is the art made of uniform n x n blocks? Test a few frames for every block size and grid offset.

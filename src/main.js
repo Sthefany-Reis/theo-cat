@@ -270,7 +270,12 @@ function besideCat(w, h) {
   let x = box.x + box.w + 6;
   if (x + w > a.x + a.width - 4) x = box.x - w - 6;
   x = Math.max(a.x + 4, Math.min(a.x + a.width - w - 4, x));
-  const y = Math.max(a.y + 4, a.y + a.height - h - 6);
+  // open above a standing Theo, not down on the taskbar where he walks (he'd cover the window's
+  // bottom, where the typing box and buttons are); shrink it a little if the screen is short
+  const clear = Math.round(cat.standHeight()) + 10;
+  const bottom = a.y + a.height - clear;
+  h = Math.min(h, Math.max(200, bottom - a.y - 4));
+  const y = Math.max(a.y + 4, bottom - h);
   return { x: Math.round(x), y: Math.round(y), width: w, height: Math.min(h, a.height - 8) };
 }
 

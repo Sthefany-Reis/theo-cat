@@ -822,6 +822,13 @@ class Cat {
   }
 
   // ------------------------------------------------------------ geometry for hit-testing + drawing
+  // How tall he stands, ears to feet, in screen DIPs (his windows open above this, so he can walk
+  // underneath without covering them)
+  standHeight() {
+    const s = this.sheet;
+    if (!s) return 0;
+    return (s.footY - (s.headY || 0)) * this.scale;
+  }
   windowBox() { // the cat's drawing box in screen DIPs (sprite + headroom)
     const sc = this.scale, s = this.sheet;
     return { x: this.x - s.frameW * sc / 2, y: this.y - (HEAD + s.footY) * sc, w: s.frameW * sc, h: (s.frameH + HEAD) * sc };

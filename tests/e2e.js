@@ -452,6 +452,9 @@ async function chatFlow() {
   mock.state.reply = 'Imagine your toy is in a locker. A **pointer** is a note with the locker number.\n\n```cpp\nint toy = 7;\nint* note = &toy;\n```';
   mock.state.mode = 'slow';
   const nWindows = await main(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().length);
+  const fit = await main(app, ({ screen }) => { const b = global.__theo.chatWin().getBounds(), c = global.__theo.cat, a = screen.getDisplayNearestPoint({ x: b.x, y: b.y }).workArea;
+    return { bottom: b.y + b.height, catTop: a.y + a.height - c.standHeight() }; });
+  check(fit.bottom <= fit.catTop, `Ask Theo opens above Theo's head, so he never covers the typing box (${fit.bottom} ≤ ${Math.round(fit.catTop)})`);
   await cp.fill('[data-t=input]', 'Explain C++ pointers as if I’m ten.');
   await cp.press('[data-t=input]', 'Enter');
   await checkWait(async () => (await cp.locator('[data-t=msg-user]').count()) === 1, 'your question appears in the chat');
