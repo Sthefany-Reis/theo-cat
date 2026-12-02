@@ -60,7 +60,7 @@ anyone with it could use your free quota under your Google account.
 **Good to know.** Your questions go to Google to be answered. On the free tier, Google may use them
 to improve its products, so leave out anything private. The free tier has limits per minute and per
 day (Theo explains when you hit one and puts your question back; a note under the box shows today's questions and when the limit resets, with a link to your exact limits in AI Studio), Google requires users to be 18 or
-over, and the free tier isn't offered in every country. Gemini here has no web access (Google's free keys don't include Google Search). If Google's top free model is busy or out of free quota, Theo switches to another free model by himself. Theo uses
+over, and the free tier isn't offered in every country. Gemini here has no web access (Google's free keys don't include Google Search), with one exception: **the weather**. Ask "what's the weather tomorrow in Nottingham?" and Theo fetches the 7-day forecast himself from [Open-Meteo](https://open-meteo.com/) (free, no key; only the place name and its coordinates are sent there), then Gemini answers from it. Theo remembers the last place, so "will it rain later?" works next time. If Google's top free model is busy or out of free quota, Theo switches to another free model by himself. Theo uses
 Gemini 4 Hydrogen and moves to another free model if Google retires it. The chat shows answers as
 text only (never runs anything in them). Recent questions are saved on this computer only
 (`ask-recent.json`), and **Clear** in a new chat deletes them.
@@ -103,6 +103,7 @@ button, and only after every test passes.
   `sprites/yarn.png` (`npx electron tools/make-sprites.js`)
 - `src/media.js`: reads and controls Spotify (app or website) without a login
 - `src/gemini.js`: Ask Theo's chat: Gemini API requests, streaming, Stop, follow-ups, errors
+- `src/weather.js`: spots weather questions and fetches the forecast from Open-Meteo for Gemini to answer from
 - `src/keystore.js`: the user's Gemini key, encrypted with Windows' protection (`safeStorage`)
 - `src/recent.js`, `src/usage.js`: Ask Theo's recent questions, and today's use (Google's day, reset at midnight Pacific)
 - `src/focus.js`: the focus timer's clock (focus, break, pause, sessions today)

@@ -29,6 +29,8 @@ function render(s) {
   $('keyState').textContent = s.hasKey ? 'Saved ✓ (encrypted on this computer)' : 'Not added yet';
   $('recentCount').textContent = `(${s.recentCount} saved)`;
   $('clearRecent').disabled = !s.recentCount;
+  $('weatherPlace').textContent = s.weatherPlace ? `(${s.weatherPlace})` : '(none: ask “weather in …” once)';
+  $('forgetPlace').disabled = !s.weatherPlace;
   $('version').textContent = s.version;
 }
 
@@ -55,6 +57,7 @@ $('openFocus').onclick = () => call('settings:open-focus');
 $('openReminders').onclick = () => call('settings:open-reminders');
 $('openAsk').onclick = () => call('settings:open-ask');
 $('openHelp').onclick = () => call('settings:open-help');
+$('forgetPlace').onclick = async () => { await call('settings:forget-place'); render(await call('settings:get')); said('Weather place forgotten ✓'); };
 $('clearRecent').onclick = async () => { await call('chat:clear-recent'); render(await call('settings:get')); said('Recent questions cleared ✓'); };
 $('close').onclick = () => call('window:close');
 addEventListener('keydown', e => { if (e.key === 'Escape') call('window:close'); });

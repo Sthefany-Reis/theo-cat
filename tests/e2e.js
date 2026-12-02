@@ -413,7 +413,7 @@ async function chatFlow() {
   const s0 = JSON.parse(fs.readFileSync(path.join(DATA, 'settings.json'), 'utf8'));
   fs.writeFileSync(path.join(DATA, 'settings.json'), JSON.stringify(Object.assign(s0, { assistant: 'claude', askIn: 'browser', assistantChosen: true })));
   const mock = await startMockGemini();
-  let app = await launch({ THEO_GEMINI_API: mock.base });
+  let app = await launch({ THEO_GEMINI_API: mock.base, THEO_WEATHER_API: mock.base });
   check(!fs.existsSync(path.join(DATA, 'ai-key.bin')) && !['chatgpt', 'claude', 'gemini'].some(p => fs.existsSync(path.join(DATA, 'Partitions', p))),
     'old keys and website sign-ins from earlier versions are deleted');
   const sNow = await main(app, () => global.__theo.settings());
@@ -487,6 +487,24 @@ async function chatFlow() {
   await cp.locator('[data-t=msg-assistant]').last().locator('a').click();
   await checkWait(async () => (await main(app, () => global.__theo.opened.slice())).includes('https://example.com/docs'), 'links in answers open in your browser');
   check((await cp.locator('[data-t=msg-assistant]').last().locator('img').count()) === 0, 'HTML in an answer is shown as text, never run');
+
+  // weather: Theo fetches the forecast (from a stand-in for Open-Meteo) and Gemini answers from it
+  mock.state.reply = 'Tomorrow in Nottingham: light rain, 2 to 9°C. Take an umbrella!';
+  await cp.fill('[data-t=input]', 'whats the weather tomorrow in nottingham?');
+  await cp.press('[data-t=input]', 'Enter');
+  await checkWait(async () => !(await cp.isVisible('[data-t=stop]')) && /umbrella/.test(await cp.locator('[data-t=msg-assistant]').last().textContent()), 'a weather question gets an answer');
+  const wIn = mock.state.requests.at(-1).body.input;
+  check(/^\[Weather check\]\nWeather for Nottingham, England, United Kingdom/.test(wIn) && /\(tomorrow\): Light rain/.test(wIn),
+    '…from the forecast Theo fetched himself (Open-Meteo), sent along with the question');
+  check(/Weather data by Open-Meteo\.com/.test(await cp.locator('[data-t=msg-assistant]').last().textContent()), '…and Open-Meteo is credited under the answer');
+  check((await main(app, () => global.__theo.settings())).weatherPlace === 'Nottingham', '…and the place is remembered for next time');
+  await shot(cp, '04b-ask-weather');
+  await menu(app, ['Settings']);
+  const wsp = await win(app, 'settings.html', '[data-t=weather-place]');
+  await checkWait(async () => /Nottingham/.test(await wsp.textContent('[data-t=weather-place]')), 'Settings shows the remembered weather place');
+  await wsp.click('[data-t=forget-place]');
+  await checkWait(async () => !('weatherPlace' in (await main(app, () => global.__theo.settings()))) && /none/.test(await wsp.textContent('[data-t=weather-place]')), '…and Forget forgets it');
+  await wsp.close();
 
   // Shift+Enter
   const nReq = mock.state.requests.length;

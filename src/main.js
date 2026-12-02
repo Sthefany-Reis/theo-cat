@@ -566,7 +566,7 @@ function settingsView() {
       quiet: !!settings.quiet, sounds: settings.sounds !== false, shortcuts: settings.shortcuts !== false, breakNudge: settings.breakNudge || 0,
     },
     choices: { sizes: CHOICES.size, coats: coatPaths().map(p => ({ file: path.basename(p), name: coatName(p) })), minutes: MINUTES },
-    hasKey: keys.hasKey, recentCount: recent.length, version: app.getVersion(),
+    hasKey: keys.hasKey, recentCount: recent.length, version: app.getVersion(), weatherPlace: typeof settings.weatherPlace === 'string' ? settings.weatherPlace : null,
     shortcutTaken: shortcutTaken.map(s => s.replace('CommandOrControl', 'Ctrl')), reminders: reminders.upcoming().length,
   };
 }
@@ -671,6 +671,7 @@ const handlers = {
   'settings:get': () => settingsView(),
   'settings:set': p => Object.assign({ ok: applySetting(p && p.key, p && p.value) }, settingsView()),
   'settings:open-ask': () => { openChat(); return true; },
+  'settings:forget-place': () => { delete settings.weatherPlace; if (talk && talk.weather) talk.weather.place = null; saveSettings(); return true; },
   'settings:open-help': () => { openHelp(); return true; },
   'settings:open-focus': () => { openFocus(); return true; },
   'settings:open-reminders': () => { openReminders(); return true; },
@@ -750,9 +751,11 @@ function buildMenu() {
 
 // The toy appears next to Theo when switched on, and disappears when switched off.
 function setToy(on) {
+  // put away mid-game (chasing it, or playing with it in his paws): stop playing, so the ball
+  // isn't left drawn in his paws, or hidden when it comes back
+  if (!on && (cat.state === 'ToyChase' || cat.state === 'ToyPlay')) cat.goTo('Idle', 2);
   toy.enabled = on;
-  if (on) toy.place(cat.x + (cat.x > (cat.minX + cat.maxX) / 2 ? -1 : 1) * 140 * cat.scale);
-  else if (cat.state === 'ToyChase') cat.goTo('Idle', 2);
+  if (on) { toy.hidden = false; toy.place(cat.x + (cat.x > (cat.minX + cat.maxX) / 2 ? -1 : 1) * 140 * cat.scale); }
 }
 
 function refreshMenu() { if (tray) tray.setContextMenu(buildMenu()); }
@@ -825,6 +828,13 @@ async function start() {
   talk = new GeminiChat({
     keys, log: logError,
     baseURL: TEST ? process.env.THEO_GEMINI_API : undefined,
+    // weather from Open-Meteo; the tests use a stand-in (or none), never the real service
+    weather: TEST && !process.env.THEO_WEATHER_API ? false : {
+      place: typeof settings.weatherPlace === 'string' ? settings.weatherPlace : null,
+      onPlace: name => { settings.weatherPlace = name; saveSettings(); },
+      geoBase: TEST ? process.env.THEO_WEATHER_API : undefined,
+      forecastBase: TEST ? process.env.THEO_WEATHER_API : undefined,
+    },
     emit: (ev, p) => {
       if (ev === 'busy') { cat.setThinking(!!p); toChat('talk:busy', !!p); toChat('talk:update', talk.view()); return; }
       if (!talkTimer) talkTimer = setTimeout(() => { talkTimer = null; toChat('talk:update', talk.view()); }, 40);   // at most ~25 updates/s

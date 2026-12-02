@@ -104,7 +104,7 @@ function renderMessage(m) {
   const bubble = el('div', 'bubble');
   bubble.dataset.t = 'answer';
   if (m.text) bubble.append(renderMarkdown(m.text));
-  else if (m.status === 'streaming') bubble.append(dots(m.searching ? 'Theo is searching Google…' : 'Theo is thinking…'));
+  else if (m.status === 'streaming') bubble.append(dots(m.weather ? 'Theo is checking the weather…' : m.searching ? 'Theo is searching Google…' : 'Theo is thinking…'));
   else bubble.append(el('span', 'muted', m.status === 'stopped' ? '(stopped before Theo answered)' : '(no answer)'));
   if (m.status === 'streaming' && m.text) bubble.append(dots());
   row.append(bubble);

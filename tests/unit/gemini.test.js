@@ -7,7 +7,8 @@ const { startMockGemini, VALID_KEY } = require('../mock-gemini');
 async function setup(key = VALID_KEY) {
   const mock = await startMockGemini();
   const events = [];
-  const chat = new GeminiChat({ keys: { key, hasKey: !!key }, baseURL: mock.base, emit: (e, p) => events.push([e, p]) });
+  const chat = new GeminiChat({ keys: { key, hasKey: !!key }, baseURL: mock.base, emit: (e, p) => events.push([e, p]),
+    weather: { geoBase: mock.base, forecastBase: mock.base } });
   return { mock, chat, events };
 }
 
@@ -226,7 +227,7 @@ test('“too many requests” is read properly: no free quota on a model, per mi
 
 test('an unexplained “too many”: answer without search first, then other models, and say what Google said', async () => {
   const sent = [];
-  let chat = new GeminiChat({ keys: { key: 'k', hasKey: true }, search: true, fetchImpl: async (u, o) => {
+  let chat = new GeminiChat({ keys: { key: 'k', hasKey: true }, search: true, weather: false, fetchImpl: async (u, o) => {
     const b = JSON.parse(o.body); sent.push([b.model, !!b.tools]);
     if (b.tools) return new Response(JSON.stringify({ error: { code: 429, message: 'Resource has been exhausted (e.g. check quota).', status: 'RESOURCE_EXHAUSTED' } }), { status: 429 });
     return new Response(docStream('Sunny in Nottingham.', []), { status: 200 });
@@ -250,7 +251,7 @@ test('what Google really sent: search not in the free plan, then the top model �
   const noSearch = { error: { message: 'You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: https://ai.dev/rate-limit. ', code: 'too_many_requests' } };
   const busy = m => ({ error: { message: `${m} is currently experiencing high demand, spikes in demand are usually temporary. Please try again later.`, code: 'service_unavailable' } });
   const sent = [];
-  const chat = new GeminiChat({ keys: { key: 'k', hasKey: true }, search: true, fetchImpl: async (u, o) => {
+  const chat = new GeminiChat({ keys: { key: 'k', hasKey: true }, search: true, weather: false, fetchImpl: async (u, o) => {
     const b = JSON.parse(o.body); sent.push([b.model, !!b.tools]);
     if (b.tools) return new Response(JSON.stringify(noSearch), { status: 429 });
     if (b.model === MODELS[0]) return new Response(JSON.stringify(busy(b.model)), { status: 503 });
@@ -264,4 +265,53 @@ test('what Google really sent: search not in the free plan, then the top model �
   chat.modelUntil = 0;
   await chat.send('thanks');
   assert.strictEqual(sent.at(-1)[0], MODELS[1], 'busy model is tried again later… (here it is still busy, so the fallback answers)');
+});
+
+test('a weather question: Theo fetches the forecast from Open-Meteo and sends it with the question', async () => {
+  const saved = [];
+  const mock = await startMockGemini();
+  const seen = [];
+  const chat = new GeminiChat({ keys: { key: VALID_KEY, hasKey: true }, baseURL: mock.base,
+    emit: () => { const m = chat.view().at(-1); if (m) seen.push(m.weather); },
+    weather: { geoBase: mock.base, forecastBase: mock.base, onPlace: p => saved.push(p) } });
+  mock.state.reply = 'Tomorrow in Nottingham: light rain, 2 to 9°C.';
+  assert.deepStrictEqual(await chat.send('whats the weather tomorrow in nottingham?'), { ok: true, stopped: false });
+  const geo = mock.state.requests.find(r => r.path.startsWith('/v1/search'));
+  assert.match(geo.path, /name=nottingham/, 'only the place name is sent to find it');
+  const fc = mock.state.requests.find(r => r.path.startsWith('/v1/forecast'));
+  assert.match(fc.path, /latitude=52\.95&longitude=-1\.15/);
+  const input = mock.state.requests.at(-1).body.input;
+  assert.match(input, /^\[Weather check\]\nWeather for Nottingham, England, United Kingdom/);
+  assert.match(input, /Wed 2 Dec \(today\): Overcast, 4°C to 9°C/);
+  assert.match(input, /Thu 3 Dec \(tomorrow\): Light rain, 2°C to 9°C, chance of rain or snow 80%, 4\.2 mm, wind up to 31 km\/h \(19 mph\)/);
+  assert.match(input, /\[\/Weather check\]\n\nwhats the weather tomorrow in nottingham\?$/);
+  assert.match(mock.state.requests.at(-1).body.system_instruction, /\[Weather check\]/);
+  const v = chat.view();
+  assert.strictEqual(v[0].text, 'whats the weather tomorrow in nottingham?', 'the chat shows the question as typed');
+  assert.match(v[1].text, /light rain[\s\S]*Weather data by\* \[Open-Meteo\.com\]\(https:\/\/open-meteo\.com\/\)/, 'Open-Meteo is credited');
+  assert.ok(seen.includes(true), '“checking the weather” was shown while fetching');
+  assert.deepStrictEqual(saved, ['Nottingham'], 'the place is remembered');
+
+  // next time without a place: the remembered one
+  await chat.send('will it rain this weekend?');
+  assert.match(mock.state.requests.at(-1).body.input, /Weather for Nottingham/);
+  await mock.close();
+});
+
+test('weather without a place, an unknown place, or Open-Meteo down: Gemini is told, and never guesses', async () => {
+  const mock = await startMockGemini();
+  const chat = new GeminiChat({ keys: { key: VALID_KEY, hasKey: true }, baseURL: mock.base, weather: { geoBase: mock.base, forecastBase: mock.base } });
+  await chat.send('what is the weather like?');
+  assert.match(mock.state.requests.at(-1).body.input, /didn’t say where[\s\S]*ask which town/);
+  assert.ok(!mock.state.requests.some(r => r.path.startsWith('/v1/')), 'nothing fetched without a place');
+  await chat.send('weather in Atlantisville tomorrow');
+  assert.match(mock.state.requests.at(-1).body.input, /no place called “Atlantisville” was found/);
+  mock.state.weather = 'down';
+  await chat.send('is it raining in New York?');
+  assert.match(mock.state.requests.at(-1).body.input, /couldn’t be reached/);
+  assert.ok(!/Open-Meteo\.com\]/.test(chat.view().at(-1).text), 'no credit when no forecast was used');
+  // and a question that isn't about the weather goes as it is
+  await chat.send('explain photosynthesis simply');
+  assert.strictEqual(mock.state.requests.at(-1).body.input, 'explain photosynthesis simply');
+  await mock.close();
 });

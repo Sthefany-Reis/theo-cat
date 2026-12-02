@@ -12,6 +12,7 @@ function startMockGemini() {
     reply: 'Hello from the pretend Gemini!',
     retired: [],           // models that answer 404
     requests: [],          // [{ path, headers, body }]
+    weather: 'ok',         // ok | down: the stand-in for Open-Meteo (places: Nottingham, New York)
   };
   let seq = 0;
   const srv = http.createServer((req, res) => {
@@ -22,6 +23,25 @@ function startMockGemini() {
       let body = null; try { body = raw ? JSON.parse(raw) : null; } catch (e) { /* ignore */ }
       state.requests.push({ path: req.url, method: req.method, headers: req.headers, body });
       const json = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
+      // Open-Meteo's geocoding and forecast (no key)
+      if (req.url.startsWith('/v1/search') || req.url.startsWith('/v1/forecast')) {
+        if (state.weather === 'down') return json(503, { error: true, reason: 'down' });
+        const u = new URL(req.url, 'http://x');
+        if (u.pathname === '/v1/search') {
+          const n = (u.searchParams.get('name') || '').toLowerCase();
+          const places = {
+            nottingham: { name: 'Nottingham', latitude: 52.95, longitude: -1.15, country: 'United Kingdom', country_code: 'GB', admin1: 'England' },
+            'new york': { name: 'New York', latitude: 40.71, longitude: -74.01, country: 'United States', country_code: 'US', admin1: 'New York' },
+          };
+          return json(200, places[n] ? { results: [places[n]] } : { generationtime_ms: 0.1 });
+        }
+        return json(200, {
+          current: { time: '2026-12-02T14:00', temperature_2m: 7.4, apparent_temperature: 4.2, weather_code: 3, wind_speed_10m: 18, precipitation: 0 },
+          daily: { time: ['2026-12-02', '2026-12-03'], weather_code: [3, 61], temperature_2m_max: [9, 8.6], temperature_2m_min: [3.8, 2.1],
+            precipitation_probability_max: [10, 80], precipitation_sum: [0, 4.2], wind_speed_10m_max: [22, 31],
+            sunrise: ['2026-12-02T07:51', '2026-12-03T07:52'], sunset: ['2026-12-02T15:54', '2026-12-03T15:53'] },
+        });
+      }
       if (key !== VALID_KEY) {
         return json(400, { error: { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT', details: [{ reason: 'API_KEY_INVALID' }] } });
       }

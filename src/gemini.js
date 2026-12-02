@@ -4,6 +4,8 @@
 // events; follow-ups continue the same conversation through previous_interaction_id.
 // Docs: https://ai.google.dev/gemini-api/docs/text-generation and /docs/streaming
 
+const { lookupWeather, isWeatherQuestion } = require('./weather');
+
 const API = 'https://generativelanguage.googleapis.com';
 const API_REVISION = '2026-05-20';
 // Free-tier models, best first. If Google retires one (404), Theo moves on to the next.
@@ -18,6 +20,9 @@ const SYSTEM = [
   'asked to, give full detail when asked to.',
   'You have no web access in this chat: never claim to have looked anything up online, and say so',
   'if a question needs current information.',
+  'The one exception is the weather: when a message starts with a [Weather check] block, Theo fetched it',
+  'just now from Open-Meteo. Answer weather questions from it (it is current and local), and follow',
+  'what it says if it has no forecast. Ignore it if the question is not about the weather.',
 ].join(' ');
 // Only when Google Search is switched on (free keys don't include it): what to say instead.
 const SYSTEM_SEARCH = SYSTEM.replace(/You have no web access.*$/, 'You can search Google. Use it when a question needs current or specific facts you are not sure ' +
@@ -88,7 +93,7 @@ class GeminiChat {
    * @param {(event:'update'|'busy', payload?) => void} o.emit
    * @param {string} [o.baseURL]   tests point this at a local stand-in
    */
-  constructor({ keys, emit, log, baseURL, fetchImpl, search }) {
+  constructor({ keys, emit, log, baseURL, fetchImpl, search, weather }) {
     this.keys = keys;
     this.emit = emit || (() => {});
     this.log = log || (() => {});
@@ -104,11 +109,14 @@ class GeminiChat {
     // always did when Ask Theo worked; the search code stays for a key whose plan has it.
     this.search = !!search;
     this.searchPausedUntil = 0;
-    this.modelUntil = 0;         // when on a fallback model: until when to stay on it  // search's own free allowance ran out: answer without it until then
+    this.modelUntil = 0;         // when on a fallback model: until when to stay on it
+    // Weather from Open-Meteo (see weather.js); false switches it off. { place, onPlace(name),
+    // geoBase, forecastBase }: the place to use when a question doesn't name one, remembered.
+    this.weather = weather === false ? null : Object.assign({}, weather);
   }
 
   get busy() { return !!this.active; }
-  view() { return this.messages.map(m => ({ id: m.id, role: m.role, text: m.text, status: m.status, error: m.error || null, searching: !!m.searching })); }
+  view() { return this.messages.map(m => ({ id: m.id, role: m.role, text: m.text, status: m.status, error: m.error || null, searching: !!m.searching, weather: !!m.weather })); }
 
   newChat() { this.stop(); this.messages = []; this.lastId = null; this.emit('update'); }
 
@@ -162,9 +170,23 @@ class GeminiChat {
     // after an hour on a fallback model, try the best one again
     if (this.model !== MODELS[0] && Date.now() >= this.modelUntil) { this.model = MODELS[0]; this.lastId = null; }
     try {
+      // a weather question: fetch the forecast first, and send it to Gemini with the question
+      let input = q, gotWeather = false;
+      if (this.weather && isWeatherQuestion(q)) {
+        reply.weather = true; this.emit('update');
+        const w = await lookupWeather(q, { fetchImpl: this.fetch, signal: ctrl.signal, savedPlace: this.weather.place,
+          geoBase: this.weather.geoBase, forecastBase: this.weather.forecastBase });
+        reply.weather = false;
+        if (w) {
+          input = `[Weather check]\n${w.context}\n[/Weather check]\n\n${q}`;
+          gotWeather = w.ok;
+          if (w.place && w.place !== this.weather.place) { this.weather.place = w.place; if (this.weather.onPlace) this.weather.onPlace(w.place); }
+        }
+        this.emit('update');
+      }
       let useSearch = this.search && Date.now() >= this.searchPausedUntil;
       for (let attempt = 0; attempt < MODELS.length; attempt++) {
-        const body = { model: this.model, input: q, stream: true, system_instruction: useSearch ? SYSTEM_SEARCH : SYSTEM };
+        const body = { model: this.model, input, stream: true, system_instruction: useSearch ? SYSTEM_SEARCH : SYSTEM };
         if (useSearch) body.tools = [{ type: 'google_search' }];
         if (this.lastId) body.previous_interaction_id = this.lastId;
         const r = await this.fetch(`${this.base}/v1beta/interactions?alt=sse`, {
@@ -245,6 +267,7 @@ class GeminiChat {
           const list = [...sources].slice(0, 5).map(([u, t]) => `[${t.replace(/[\[\]]/g, '')}](${u})`).join(' · ');
           reply.text += `\n\n🔎 *Sources:* ${list}`;
         }
+        if (!fail && reply.text && gotWeather) reply.text += '\n\n🌦 *Weather data by* [Open-Meteo.com](https://open-meteo.com/)';
         if (!fail && reply.text) { if (id) this.lastId = id; }
         else if (!fail) fail = { code: 'error', message: 'Gemini sent back an empty answer. Try asking again.' };
         break;
