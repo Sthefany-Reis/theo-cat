@@ -25,8 +25,8 @@ test('a question streams back an answer, sent the documented way', async () => {
   assert.strictEqual(req.body.model, MODELS[0]);
   assert.strictEqual(req.body.stream, true);
   assert.strictEqual(req.body.input, 'What is a pointer?');
-  assert.ok(/search Google/.test(req.body.system_instruction));
-  assert.deepStrictEqual(req.body.tools, [{ type: 'google_search' }], 'Gemini may search Google when it needs to');
+  assert.ok(/no web access/.test(req.body.system_instruction));
+  assert.strictEqual(req.body.tools, undefined, 'asked plainly, as when Ask Theo worked: no Google Search (free keys don’t include it)');
   assert.ok(events.filter(e => e[0] === 'update').length > 3, 'the window is updated as words arrive');
   assert.deepStrictEqual(events.filter(e => e[0] === 'busy').map(e => e[1]), [true, false]);
   await mock.close();
@@ -162,7 +162,7 @@ test('a searched answer: the search itself stays hidden, the answer shows with i
     ev('interaction.completed', { interaction: { id: 'int_s' } }),
   ].join('');
   const seen = [];
-  const chat = new GeminiChat({ keys: { key: 'k', hasKey: true }, emit: () => seen.push(chat.view().at(-1)), fetchImpl: async () => new Response(stream, { status: 200 }) });
+  const chat = new GeminiChat({ keys: { key: 'k', hasKey: true }, search: true, emit: () => seen.push(chat.view().at(-1)), fetchImpl: async () => new Response(stream, { status: 200 }) });
   const r = await chat.send('Who won Euro 2024?');
   assert.deepStrictEqual(r, { ok: true, stopped: false });
   const text = chat.view()[1].text;
@@ -174,7 +174,7 @@ test('a searched answer: the search itself stays hidden, the answer shows with i
 
 test('if this key can’t use Google Search, Theo answers without it (and stops asking for it)', async () => {
   const bodies = [];
-  const chat = new GeminiChat({ keys: { key: 'k', hasKey: true }, fetchImpl: async (u, o) => {
+  const chat = new GeminiChat({ keys: { key: 'k', hasKey: true }, search: true, fetchImpl: async (u, o) => {
     const b = JSON.parse(o.body); bodies.push(b);
     if (b.tools) return new Response(JSON.stringify({ error: { message: 'Tool google_search is not supported for this model.' } }), { status: 400 });
     return new Response(docStream('Hello!', []), { status: 200 });
@@ -226,7 +226,7 @@ test('“too many requests” is read properly: no free quota on a model, per mi
 
 test('an unexplained “too many”: answer without search first, then other models, and say what Google said', async () => {
   const sent = [];
-  let chat = new GeminiChat({ keys: { key: 'k', hasKey: true }, fetchImpl: async (u, o) => {
+  let chat = new GeminiChat({ keys: { key: 'k', hasKey: true }, search: true, fetchImpl: async (u, o) => {
     const b = JSON.parse(o.body); sent.push([b.model, !!b.tools]);
     if (b.tools) return new Response(JSON.stringify({ error: { code: 429, message: 'Resource has been exhausted (e.g. check quota).', status: 'RESOURCE_EXHAUSTED' } }), { status: 429 });
     return new Response(docStream('Sunny in Nottingham.', []), { status: 200 });
@@ -243,4 +243,25 @@ test('an unexplained “too many”: answer without search first, then other mod
   assert.strictEqual(r.code, 'rate-other');
   assert.match(r.message, /Something unusual happened/);
   assert.ok(logs.length >= MODELS.length && logs.every(l => !/\bk\b.*key|x-goog-api-key/.test(l)), 'Google’s replies are logged, never the key');
+});
+
+test('what Google really sent: search not in the free plan, then the top model “in high demand”', async () => {
+  // the exact replies from a real free key (from Theo's error log)
+  const noSearch = { error: { message: 'You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: https://ai.dev/rate-limit. ', code: 'too_many_requests' } };
+  const busy = m => ({ error: { message: `${m} is currently experiencing high demand, spikes in demand are usually temporary. Please try again later.`, code: 'service_unavailable' } });
+  const sent = [];
+  const chat = new GeminiChat({ keys: { key: 'k', hasKey: true }, search: true, fetchImpl: async (u, o) => {
+    const b = JSON.parse(o.body); sent.push([b.model, !!b.tools]);
+    if (b.tools) return new Response(JSON.stringify(noSearch), { status: 429 });
+    if (b.model === MODELS[0]) return new Response(JSON.stringify(busy(b.model)), { status: 503 });
+    return new Response(docStream('Cloudy, 9°C in Nottingham tomorrow.', []), { status: 200 });
+  } });
+  assert.deepStrictEqual(await chat.send('what is the weather like in nottingham tomorrow'), { ok: true, stopped: false });
+  assert.deepStrictEqual(sent, [[MODELS[0], true], [MODELS[0], false], [MODELS[1], false]], 'without search, then the next model');
+  await chat.send('and on Sunday?');
+  assert.deepStrictEqual(sent.at(-1), [MODELS[1], false], 'the next question goes straight to the model that works, without search');
+  assert.ok(chat.searchPausedUntil - Date.now() > 20 * 60 * 60 * 1000, 'no search in this plan: not tried again for a day');
+  chat.modelUntil = 0;
+  await chat.send('thanks');
+  assert.strictEqual(sent.at(-1)[0], MODELS[1], 'busy model is tried again later… (here it is still busy, so the fallback answers)');
 });

@@ -16,10 +16,12 @@ const SYSTEM = [
   'Be clear, warm and to the point. Use short paragraphs, lists or tables when they help, and put',
   'code in fenced code blocks with the language named. Adapt to what is asked: explain simply when',
   'asked to, give full detail when asked to.',
-  'You can search Google. Use it when a question needs current or specific facts you are not sure',
-  'of (news, prices, opening times, recent releases, people, places); otherwise answer directly.',
-  'Never invent facts: if a search finds nothing useful, say so.',
+  'You have no web access in this chat: never claim to have looked anything up online, and say so',
+  'if a question needs current information.',
 ].join(' ');
+// Only when Google Search is switched on (free keys don't include it): what to say instead.
+const SYSTEM_SEARCH = SYSTEM.replace(/You have no web access.*$/, 'You can search Google. Use it when a question needs current or specific facts you are not sure ' +
+  'of (news, prices, opening times, recent releases, people, places); otherwise answer directly. Never invent facts: if a search finds nothing useful, say so.');
 
 // Turns an API failure into a plain-English message (and a short code for the window).
 function describeError(status, body, model) {
@@ -86,7 +88,7 @@ class GeminiChat {
    * @param {(event:'update'|'busy', payload?) => void} o.emit
    * @param {string} [o.baseURL]   tests point this at a local stand-in
    */
-  constructor({ keys, emit, log, baseURL, fetchImpl }) {
+  constructor({ keys, emit, log, baseURL, fetchImpl, search }) {
     this.keys = keys;
     this.emit = emit || (() => {});
     this.log = log || (() => {});
@@ -97,8 +99,12 @@ class GeminiChat {
     this.lastId = null;          // the last finished interaction, to continue the conversation
     this.active = null;          // the AbortController of the answer being streamed
     this.seq = 0;
-    this.search = true;          // let Gemini search Google when it needs to
-    this.searchPausedUntil = 0;  // search's own free allowance ran out: answer without it until then
+    // Google Search through Gemini: off. Google's free keys don't include it (it answers "check your
+    // plan and billing"), and asking for it made every question fail. Questions go plainly, as they
+    // always did when Ask Theo worked; the search code stays for a key whose plan has it.
+    this.search = !!search;
+    this.searchPausedUntil = 0;
+    this.modelUntil = 0;         // when on a fallback model: until when to stay on it  // search's own free allowance ran out: answer without it until then
   }
 
   get busy() { return !!this.active; }
@@ -153,10 +159,12 @@ class GeminiChat {
     this.emit('update'); this.emit('busy', true);
 
     let fail = null;
+    // after an hour on a fallback model, try the best one again
+    if (this.model !== MODELS[0] && Date.now() >= this.modelUntil) { this.model = MODELS[0]; this.lastId = null; }
     try {
       let useSearch = this.search && Date.now() >= this.searchPausedUntil;
       for (let attempt = 0; attempt < MODELS.length; attempt++) {
-        const body = { model: this.model, input: q, stream: true, system_instruction: SYSTEM };
+        const body = { model: this.model, input: q, stream: true, system_instruction: useSearch ? SYSTEM_SEARCH : SYSTEM };
         if (useSearch) body.tools = [{ type: 'google_search' }];
         if (this.lastId) body.previous_interaction_id = this.lastId;
         const r = await this.fetch(`${this.base}/v1beta/interactions?alt=sse`, {
@@ -174,14 +182,16 @@ class GeminiChat {
           // "too many" with search on: Google Search has its own, smaller free allowance, so first
           // try the same question without it (unless Google simply said to wait a few seconds)
           if (useSearch && r.status === 429 && !(fail.code === 'rate-minute' && fail.retryIn)) {
-            useSearch = false; this.searchPausedUntil = Date.now() + 60 * 60 * 1000;   // and rest it for an hour
+            // and rest it: for a day if Google says this key's plan has no search at all, else an hour
+            useSearch = false; this.searchPausedUntil = Date.now() + (/plan|billing/i.test(why) ? 24 : 1) * 60 * 60 * 1000;
             fail = null; attempt--; continue;
           }
-          // retired, no free quota (left) on this model, or refused for another reason: each free
-          // model has its own allowance, so try the next one
-          const nextModel = fail.code === 'model' || fail.code === 'quota-model' || fail.code === 'rate-other' || (fail.code === 'rate' && fail.daily);
+          // retired, too busy ("high demand"), no free quota (left) on this model, or refused for
+          // another reason: each free model has its own capacity and allowance, so try the next one
+          const nextModel = fail.code === 'model' || fail.code === 'down' || fail.code === 'quota-model' || fail.code === 'rate-other' || (fail.code === 'rate' && fail.daily);
           if (nextModel && MODELS.indexOf(this.model) < MODELS.length - 1) {
             this.model = MODELS[MODELS.indexOf(this.model) + 1];
+            this.modelUntil = Date.now() + 60 * 60 * 1000;   // stay on it for an hour
             this.lastId = null; fail = null; continue;
           }
           break;

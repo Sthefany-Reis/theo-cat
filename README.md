@@ -60,7 +60,7 @@ anyone with it could use your free quota under your Google account.
 **Good to know.** Your questions go to Google to be answered. On the free tier, Google may use them
 to improve its products, so leave out anything private. The free tier has limits per minute and per
 day (Theo explains when you hit one and puts your question back; a note under the box shows today's questions and when the limit resets, with a link to your exact limits in AI Studio), Google requires users to be 18 or
-over, and the free tier isn't offered in every country. When Gemini isn't sure of something (news, prices, opening times, recent facts) it **searches Google** with Gemini's own Google Search tool and lists its sources under the answer ("Theo is searching Google…" shows meanwhile); if your key can't use search, Theo simply answers without it. Theo uses
+over, and the free tier isn't offered in every country. Gemini here has no web access (Google's free keys don't include Google Search). If Google's top free model is busy or out of free quota, Theo switches to another free model by himself. Theo uses
 Gemini 4 Hydrogen and moves to another free model if Google retires it. The chat shows answers as
 text only (never runs anything in them). Recent questions are saved on this computer only
 (`ask-recent.json`), and **Clear** in a new chat deletes them.
