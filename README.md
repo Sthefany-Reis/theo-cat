@@ -18,12 +18,25 @@ time from the menu (**❓ How to use Theo…**).
 |---|---|
 | 💬 **Ask Theo…** | Theo's own chat: type a question and the answer appears right there (see below). |
 | 🎵 **Music…** | What's playing in the Spotify app, with Play/Pause, Previous, Next and Open Spotify. No login: it reads the Spotify app on this computer through Windows' media controls. Music keeps playing while you chat. While music plays, notes float up and Theo hops along; a new song gets a "now playing" bubble (both can be switched off in Settings). |
-| ⏱ **Focus timer…** | A focus session (25 minutes by default): Theo naps beside you, then wakes up, stretches and a Windows notification says it's break time (5 minutes). Pause, skip the break or stop any time; the card counts today's sessions. |
+| ⏱ **Focus timer…** | A focus session (25 minutes by default): a small clock floats above Theo while he naps beside you; then wakes up, stretches and a Windows notification says it's break time (5 minutes). Pause, skip the break or stop any time; the card counts today's sessions. |
+| ⏰ **Reminders…** | “at 3pm submit the form”, “in 20 minutes take the washing out”, “tomorrow at 9 book the dentist” (or type “remind me …” in Ask Theo). When it’s due, Theo gets up, shows it in a bubble and a notification appears. Saved on this computer; ones missed while Theo wasn’t running arrive when he starts, marked as missed. |
+| 🤫 **Quiet mode** | Theo calms right down: no chasing, zoomies, dancing, music notes, song names, toy play or break nudges (reminders still come). |
 | ⚙ **Settings…** | Everything in one place: size, coat, chase, toy, resting spot, Start with Windows, focus and break lengths, music reactions, your Gemini key and recent questions. Changes apply straight away. |
-| 🧶 **Toy** | His ball of yarn (on by default). He bats it about now and then; click it to flick it, or drag and throw it, and he'll chase it. Untick to put it away. |
-| **Resting spot** | Where he settles when you haven't used him for 2 minutes (no clicks, petting, menus, Ask Theo or Music): **Right side** (default), **Left side**, or **Anywhere** to let him roam. Using him again wakes him up. |
+| 🧶 **Toy** *(in Settings)* | His ball of yarn (on by default). He bats it about now and then; click it to flick it, or drag and throw it, and he'll chase it. Untick to put it away. |
+| **Resting spot** *(in Settings)* | Where he settles when you haven't used him for 2 minutes (no clicks, petting, menus, Ask Theo or Music): **Right side** (default), **Left side**, or **Anywhere** to let him roam. Using him again wakes him up. |
 | *(on Theo himself)* | Click him and he reacts. **Press and hold** to pick him up and move him; let go to drop or throw him. When he's asleep, a single click just makes him stir: **double-click** to wake him up. |
-| Switch coat · Call Theo here · Let's play! · Time for a nap · Chase my cursor · Coat · Size · Hide Theo | The original pet controls. The two built-in coats are **Classic Theo** and **Theo Clear**. |
+| Call Theo here · Let's play! · Time for a nap · Hide Theo | The original pet controls. The two built-in coats are **Classic Theo** and **Theo Clear**. |
+
+## Keyboard shortcut
+
+- **Ctrl+Alt+T** opens Ask Theo from anywhere.
+- It can be switched off in Settings; if another app already uses it, Settings says so.
+
+## Gentle break nudges
+
+Off by default. In Settings, choose every 20, 30, 45 or 60 minutes: after that much use, Theo stretches
+and suggests looking away for 20 seconds. Time away from the computer (5 minutes without typing or
+moving the mouse) counts as a break, and focus sessions have their own breaks.
 
 ## Ask Theo
 

@@ -9,7 +9,7 @@
 // The Music card and Ask Theo are ordinary windows opened next to the cat. Theo itself never calls
 // an AI service and stores no keys.
 
-const { app, BrowserWindow, screen, Tray, Menu, ipcMain, shell, dialog, clipboard, nativeTheme, Notification } = require('electron');
+const { app, BrowserWindow, screen, Tray, Menu, ipcMain, shell, dialog, clipboard, nativeTheme, Notification, globalShortcut, powerMonitor } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { findSheets, loadSheet, sheetForRenderer, faceIcon, coatName } = require('./sprites');
@@ -22,6 +22,7 @@ const { GeminiChat } = require('./gemini');
 const { FocusTimer, clock } = require('./focus');
 const { Usage } = require('./usage');
 const { remember } = require('./recent');
+const { parseReminder, looksLikeReminder, whenText, Reminders } = require('./remind');
 
 const SIZES = { Small: 0.42, Medium: 0.58, Large: 0.8 };
 const TEST = process.env.THEO_TEST === '1';
@@ -31,14 +32,15 @@ if (TEST && process.env.THEO_USER_DATA) app.setPath('userData', process.env.THEO
 // The app was called "Tabby": bring its settings and coats over on the first start.
 if (!TEST) migrateUserData(path.join(app.getPath('appData'), 'Tabby'), app.getPath('userData'));
 
-let settings, settingsPath, userCoatsDir, bundledCoatsDir;
+let settings, settingsPath, bundledCoatsDir;
 let sheet = null;
 let cat = null;
 let toy = null;
 let tray = null;
 let hidden = false;
 let media = null;
-let chatWin = null, musicWin = null, helpWin = null, focusWin = null, settingsWin = null;
+let chatWin = null, musicWin = null, helpWin = null, focusWin = null, settingsWin = null, remindWin = null;
+let reminders = null;    // "remind me at 3pm to …" (src/remind.js)
 let chatBounds = null;   // where the user left the chat window (this session)
 let chatDraft = '';      // unsent question, kept if the window is closed and reopened
 let recent = [], recentPath = null; // recent questions, newest first (this computer only)
@@ -54,8 +56,11 @@ if (!app.requestSingleInstanceLock()) {
   app.quit(); // only one cat at a time
 } else {
   app.whenReady().then(start);
+  // Opening Theo again while he's already running (Start menu, desktop, taskbar): bring him back
+  // into view, even if he was hidden, dropping in near the mouse pointer.
+  app.on('second-instance', () => { if (cat) callBack(); });
   app.on('window-all-closed', () => { /* keep running from the tray */ });
-  app.on('will-quit', () => { if (media) media.stop(); });
+  app.on('will-quit', () => { if (media) media.stop(); try { globalShortcut.unregisterAll(); } catch (e) { /* not ready */ } });
 }
 
 // ---------------------------------------------------------------- error log (userData/error.log)
@@ -75,7 +80,10 @@ process.on('unhandledRejection', e => logError('main', e));
 function loadSettings() {
   // restSide: 'right' | 'left' | 'off' (where he rests when not in use)
   const defaults = { size: 'Medium', coat: '', chase: true, toy: true, restSide: 'right',
-    focusMinutes: 25, breakMinutes: 5, musicReacts: true, nowPlaying: true };
+    focusMinutes: 25, breakMinutes: 5, musicReacts: true, nowPlaying: true,
+    shortcuts: true,     // Ctrl+Alt+T opens Ask Theo from anywhere
+    quiet: false,        // quiet mode: no chasing, music notes, dancing, song names or toy play
+    breakNudge: 0 };     // gentle "look away" nudges every N minutes (0 = off)
   let s;
   try { s = Object.assign(defaults, JSON.parse(fs.readFileSync(settingsPath, 'utf8'))); }
   catch (e) { s = defaults; }
@@ -102,11 +110,10 @@ async function openSpotify() {
 }
 
 // ---------------------------------------------------------------- coats (sprite sheets)
-// Built-in coats ship in /sprites; anyone can add more by dropping a .json + .png into the
-// "coats" folder (menu: Open coats folder). A user coat with the same file name wins.
+// Theo has two coats (looks), both in /sprites: Classic Theo and Theo Clear.
 function coatPaths() {
   const byName = new Map();
-  for (const p of findSheets([bundledCoatsDir, userCoatsDir])) byName.set(path.basename(p).toLowerCase(), p);
+  for (const p of findSheets([bundledCoatsDir])) byName.set(path.basename(p).toLowerCase(), p);   // his two built-in coats
   return [...byName.values()].sort((a, b) => coatName(a).localeCompare(coatName(b)));
 }
 
@@ -179,6 +186,14 @@ function setHidden(h) {
   hidden = h;
   for (const o of overlays.values()) { if (h) o.win.hide(); else if (o.ready) o.win.showInactive(); }
   refreshMenu();
+}
+
+// Theo was opened again: show him (if hidden) and have him drop in near the mouse pointer.
+function callBack() {
+  if (hidden) setHidden(false);
+  cat.noteUse();
+  cat.callHere(screen.getCursorScreenPoint());
+  cat.spawnHeart();
 }
 
 // ---------------------------------------------------------------- main loop
@@ -329,6 +344,9 @@ function focusView() {
 function toWin(win, channel, payload) { if (win && !win.isDestroyed()) win.webContents.send(channel, payload); }
 function focusChanged() {
   toWin(focusWin, 'focus:update', focusView());
+  // a small clock above Theo while a focus session or break is running
+  const fv = focus.view(Date.now());
+  cat.label = fv.phase === 'idle' ? '' : `${fv.phase === 'focus' ? '⏱' : '☕'} ${clock(fv.msLeft)}${fv.paused ? ' ⏸' : ''}`;
   if (tray) {
     const v = focus.view(Date.now());
     tray.setToolTip(v.phase === 'idle' ? 'Theo the cat' : `Theo · ${v.phase === 'focus' ? 'Focus' : 'Break'} ${clock(v.msLeft)} left${v.paused ? ' (paused)' : ''}`);
@@ -383,16 +401,89 @@ async function musicPoll() {
     const playing = !!(st && st.ok && st.playing);
     cat.setMusic(playing);
     const song = playing && st.title ? `${st.title}${st.artist ? ' — ' + st.artist : ''}` : '';
-    if (song && song !== musicSong && settings.nowPlaying !== false) { cat.showSong(song); musicShown = song; }
+    if (song && song !== musicSong && settings.nowPlaying !== false && !settings.quiet) { cat.showSong(song); musicShown = song; }
     if (song) musicSong = song;   // paused and resumed: the same song isn't announced again
   } catch (e) { logError('music', e); }
   finally { musicBusy = false; }
+}
+
+// ---------------------------------------------------------------- reminders
+// "remind me at 3pm to submit the form": when it's time, Theo gets up, shows a bubble, and a Windows
+// notification appears. Saved on this computer only; ones missed while Theo wasn't running are
+// delivered (marked as missed) the next time he starts.
+function reminderView() {
+  const now = Date.now();
+  return { list: reminders.upcoming().map(r => ({ id: r.id, text: r.text, when: whenText(r.at, now) })) };
+}
+function remindChanged() { toWin(remindWin, 'remind:update', reminderView()); refreshMenu(); }
+function addReminder(text) {
+  const p = parseReminder(text, Date.now());
+  if (!p.ok) return p;
+  const reminder = reminders.add(p.at, p.text);
+  remindChanged();
+  return { ok: true, reminder };
+}
+function remindTick() {
+  const now = Date.now();
+  for (const r of reminders.due(now)) {
+    const late = now - r.at > 2 * 60000 ? ` (missed: it was due ${whenText(r.at, now).replace(' today', '')})` : '';
+    cat.remind('⏰ ' + r.text);
+    notify('⏰ Reminder from Theo', r.text + late);
+    remindChanged();
+  }
+}
+function openReminders() {
+  if (remindWin && !remindWin.isDestroyed()) { remindWin.show(); remindWin.focus(); return remindWin; }
+  remindWin = new BrowserWindow(Object.assign({}, besideCat(380, 360), {
+    frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false, resizable: false,
+    maximizable: false, minimizable: false, fullscreenable: false, skipTaskbar: true, alwaysOnTop: true,
+    show: false, title: 'Reminders', icon: APP_ICON,
+    webPreferences: uiPrefs(),
+  }));
+  remindWin.setAlwaysOnTop(true, 'screen-saver');
+  guard(remindWin, 'reminders');
+  remindWin.once('ready-to-show', () => { remindWin.show(); remindWin.focus(); });
+  remindWin.on('closed', () => { remindWin = null; });
+  remindWin.loadFile(path.join(__dirname, 'ui', 'reminders.html'));
+  return remindWin;
+}
+
+// ---------------------------------------------------------------- shortcuts
+// Ctrl+Alt+T opens Ask Theo from anywhere.
+const SHORTCUTS = { ask: 'CommandOrControl+Alt+T' };
+let shortcutTaken = [];   // shortcuts another app already uses
+function registerShortcuts() {
+  shortcutTaken = [];
+  if (TEST) return;                               // the tests call the actions directly
+  globalShortcut.unregisterAll();
+  if (settings.shortcuts === false) return;
+  const set = (acc, fn) => { try { if (!globalShortcut.register(acc, fn)) shortcutTaken.push(acc); } catch (e) { shortcutTaken.push(acc); } };
+  set(SHORTCUTS.ask, () => { cat.noteUse(); openChat(); });
+  if (shortcutTaken.length) logError('shortcuts', 'already used by another app: ' + shortcutTaken.join(', '));
+}
+
+// ---------------------------------------------------------------- gentle break nudges
+// Every N minutes of computer use (not counting time away, or focus sessions, which have their own
+// breaks), Theo stretches and suggests looking away from the screen for 20 seconds.
+let nudgeUsed = 0;        // seconds of use since the last nudge
+let testIdle = 0;         // test mode: seconds since the last key press or mouse move
+function nudgeTick(seconds) {
+  if (!settings.breakNudge || settings.quiet || focus.phase !== 'idle') { nudgeUsed = 0; return; }
+  let away = 0;
+  try { away = TEST ? testIdle : powerMonitor.getSystemIdleTime(); } catch (e) { /* unknown: count it as use */ }
+  if (away >= 300) { nudgeUsed = 0; return; }   // away for 5+ minutes: that was a break
+  nudgeUsed += seconds;
+  if (nudgeUsed < settings.breakNudge * 60) return;
+  nudgeUsed = 0;
+  if (hidden) notify('Time to rest your eyes 👀', 'Look at something far away for 20 seconds.');
+  else cat.nudge();
 }
 
 // ---------------------------------------------------------------- settings (one place)
 const CHOICES = {
   size: Object.keys(SIZES), restSide: ['right', 'left', 'off'],
   focusMinutes: [15, 20, 25, 30, 45, 50, 60], breakMinutes: [5, 10, 15, 20],
+  breakNudge: [0, 20, 30, 45, 60],
 };
 function loginOn() { return TEST ? testLogin : app.getLoginItemSettings().openAtLogin; }
 function setLogin(on) {
@@ -424,6 +515,13 @@ function applySetting(key, value) {
     }
     case 'musicReacts': settings.musicReacts = !!value; if (!value) cat.setMusic(false); break;
     case 'nowPlaying': settings.nowPlaying = !!value; break;
+    case 'quiet': settings.quiet = !!value; cat.setQuiet(!!value); break;
+    case 'shortcuts': settings.shortcuts = !!value; registerShortcuts(); break;
+    case 'breakNudge': {
+      const n = Number(value);
+      if (!CHOICES.breakNudge.includes(n)) return false;
+      settings.breakNudge = n; nudgeUsed = 0; break;
+    }
     case 'startWithWindows': setLogin(!!value); refreshMenu(); return true;
     default: return false;
   }
@@ -437,9 +535,11 @@ function settingsView() {
       size: settings.size, coat: settings.coat, chase: settings.chase !== false, toy: settings.toy !== false,
       restSide: settings.restSide, focusMinutes: settings.focusMinutes, breakMinutes: settings.breakMinutes,
       musicReacts: settings.musicReacts !== false, nowPlaying: settings.nowPlaying !== false, startWithWindows: loginOn(),
+      quiet: !!settings.quiet, shortcuts: settings.shortcuts !== false, breakNudge: settings.breakNudge || 0,
     },
-    choices: { sizes: CHOICES.size, coats: coatPaths().map(p => ({ file: path.basename(p), name: coatName(p) })), focusMinutes: CHOICES.focusMinutes, breakMinutes: CHOICES.breakMinutes },
+    choices: { sizes: CHOICES.size, coats: coatPaths().map(p => ({ file: path.basename(p), name: coatName(p) })), focusMinutes: CHOICES.focusMinutes, breakMinutes: CHOICES.breakMinutes, breakNudge: CHOICES.breakNudge },
     hasKey: keys.hasKey, recentCount: recent.length, version: app.getVersion(),
+    shortcutTaken: shortcutTaken.map(s => s.replace('CommandOrControl', 'Ctrl')), reminders: reminders.upcoming().length,
   };
 }
 
@@ -481,11 +581,22 @@ function openMusic() {
 const handlers = {
   // ---- Ask Theo
   'chat:init': () => ({ draft: chatDraft, recent, hasKey: keys.hasKey, talk: talk.view(), busy: talk.busy, usage: usage.view(Date.now()) }),
+  // ---- reminders
+  'remind:list': () => reminderView(),
+  'remind:add': text => { const r = addReminder(text); return Object.assign({ ok: r.ok, message: r.message, added: r.reminder ? { text: r.reminder.text, when: whenText(r.reminder.at) } : null }, reminderView()); },
+  'remind:remove': id => { reminders.remove(String(id)); remindChanged(); return reminderView(); },
   'chat:draft': text => { chatDraft = String(text || '').slice(0, 100000); return true; },
   'chat:clear-recent': () => { recent = []; try { fs.rmSync(recentPath, { force: true }); } catch (e) { logError('recent', e); } return recent; },
   // Theo's own chat (Gemini API, the user's own free key): every answer appears right in it
   'talk:send': async text => {
     const q = String(text || '').trim();
+    // "remind me at 3pm to …" is for Theo himself: set the reminder, nothing goes to Google
+    if (q && looksLikeReminder(q)) {
+      cat.noteUse(); chatDraft = '';
+      const r = addReminder(q);
+      talk.note(q, r.ok ? `⏰ Got it! I’ll remind you **${whenText(r.reminder.at)}**: ${r.reminder.text}` : `🤔 ${r.message}`);
+      return { ok: true, local: true, recent, usage: usage.view(Date.now()) };
+    }
     if (q && keys.hasKey) { recent = remember(recent, q); saveRecent(); cat.noteUse(); chatDraft = ''; }
     const r = await talk.send(q);
     if (r.ok || r.kept) usage.answered(Date.now());          // a question Google answered (even if stopped)
@@ -507,7 +618,7 @@ const handlers = {
   'open-limits': () => openExternal(usage.view(Date.now()).limitsPage).then(() => true),
   // links in answers open in the normal browser (only web links)
   'open-link': url => /^https?:\/\//i.test(String(url || '')) ? openExternal(String(url)).then(() => true) : false,
-  'clipboard:write': text => { clipboard.writeText(String(text || '')); return true; },
+  'clipboard:write': async text => { await clipboard.writeText(String(text || '')); return true; },
   // ---- Music (the Spotify app on this computer)
   'media:state': () => media.state(),
   'media:control': action => { cat.noteUse(); return media.control(action); },
@@ -515,7 +626,7 @@ const handlers = {
   // ---- shared
   // ---- How to use Theo
   'help:done': () => {
-    settings.welcomeShown = true; saveSettings();
+    settings.welcomeShown = app.getVersion(); saveSettings();   // seen for this version
     if (helpWin && !helpWin.isDestroyed()) helpWin.close();
     return true;
   },
@@ -533,8 +644,8 @@ const handlers = {
   'settings:open-ask': () => { openChat(); return true; },
   'settings:open-help': () => { openHelp(); return true; },
   'settings:open-focus': () => { openFocus(); return true; },
+  'settings:open-reminders': () => { openReminders(); return true; },
   'settings:open-focus-lengths': () => { openSettings('focus'); return true; },
-  'settings:open-coats': () => { fs.mkdirSync(userCoatsDir, { recursive: true }); if (!TEST) shell.openPath(userCoatsDir); return true; },
   'window:close': (_p, wc) => { const w = BrowserWindow.fromWebContents(wc); if (w) w.close(); return true; },
 };
 
@@ -579,49 +690,30 @@ function trayIcon() {
   return faceIcon(sheet, 32);
 }
 
+// Theo's right-click (and tray) menu: just the everyday things. Everything else (size, coat,
+// chase, toy, resting spot, Start with Windows, …) is in Settings.
 function buildMenu() {
-  const coats = coatPaths();
-  const current = coats.findIndex(p => path.basename(p) === settings.coat);
-  const next = coats.length > 1 ? coats[(current + 1) % coats.length] : null;
-
+  const n = reminders ? reminders.upcoming().length : 0;
+  const keysHint = settings.shortcuts !== false ? { accelerator: SHORTCUTS.ask, registerAccelerator: false } : {};
   const template = [
     { label: 'Theo \u{1F43E}', enabled: false },
     { type: 'separator' },
-    { label: '\u{1F4AC} Ask Theo…', click: () => openChat() },
+    Object.assign({ label: '\u{1F4AC} Ask Theo…', click: () => openChat() }, keysHint),
     { label: '\u{1F3B5} Music…', click: () => openMusic() },
     { label: focus.phase === 'idle' ? '⏱ Focus timer…' : `⏱ Focus timer (${focus.phase === 'focus' ? 'focusing' : 'break'})…`, click: () => openFocus() },
-    { label: '⚙ Settings…', click: () => openSettings() },
-    { label: '❓ How to use Theo…', click: () => openHelp() },
+    { label: n ? `⏰ Reminders (${n})…` : '⏰ Reminders…', click: () => openReminders() },
     { type: 'separator' },
-  ];
-  if (next) template.push({ label: '\u{1F431} Switch to ' + coatName(next), click: () => applySetting('coat', path.basename(next)) });
-  template.push(
     { label: 'Call Theo here', click: () => cat.callHere(screen.getCursorScreenPoint()) },
     { label: "Let's play!", click: () => cat.play() },
     { label: 'Time for a nap', click: () => cat.nap() },
     { type: 'separator' },
-    { label: 'Chase my cursor', type: 'checkbox', checked: settings.chase,
-      click: (item) => applySetting('chase', item.checked) },
-    { label: 'Coat', submenu: [
-      ...coats.map(p => ({ label: coatName(p), type: 'radio', checked: path.basename(p) === settings.coat,
-        click: () => applySetting('coat', path.basename(p)) })),
-      { type: 'separator' },
-      { label: 'Open coats folder…', click: () => { fs.mkdirSync(userCoatsDir, { recursive: true }); shell.openPath(userCoatsDir); } },
-    ] },
-    { label: 'Size', submenu: Object.keys(SIZES).map(n => ({ label: n, type: 'radio', checked: settings.size === n,
-      click: () => applySetting('size', n) })) },
-    { label: '🧶 Toy', type: 'checkbox', checked: settings.toy,
-      click: (item) => applySetting('toy', item.checked) },
-    { label: 'Resting spot', submenu: [['right', 'Right side'], ['left', 'Left side'], ['off', 'Anywhere (no resting spot)']]
-      .map(([v, l]) => ({ label: l, type: 'radio', checked: settings.restSide === v,
-        click: () => applySetting('restSide', v) })) },
-  );
-  template.push(
+    { label: '🤫 Quiet mode', type: 'checkbox', checked: !!settings.quiet, click: (item) => applySetting('quiet', item.checked) },
     { label: 'Hide Theo', type: 'checkbox', checked: hidden, click: (item) => setHidden(item.checked) },
-    { label: 'Start with Windows', type: 'checkbox', checked: loginOn(), click: (item) => applySetting('startWithWindows', item.checked) },
     { type: 'separator' },
+    { label: '⚙ Settings…', click: () => openSettings() },
+    { label: '❓ How to use Theo…', click: () => openHelp() },
     { label: 'Say goodbye (quit)', click: () => app.quit() },
-  );
+  ];
   return Menu.buildFromTemplate(template);
 }
 
@@ -651,14 +743,13 @@ function clickMenu(labels) {
 // ---------------------------------------------------------------- startup
 async function start() {
   settingsPath = path.join(app.getPath('userData'), 'settings.json');
-  userCoatsDir = path.join(app.getPath('userData'), 'coats');
   bundledCoatsDir = path.join(__dirname, '..', 'sprites');
   settings = loadSettings();
 
   const coats = coatPaths();
   const preferred = coats.find(p => path.basename(p) === settings.coat);
   if (!coats.length || !(preferred && useCoat(preferred)) && !coats.some(p => useCoat(p))) {
-    dialog.showErrorBox('Theo', 'No sprite sheets found. Put a .json + .png pair in:\n' + userCoatsDir);
+    dialog.showErrorBox('Theo', 'Theo’s pictures are missing (the sprites folder). Please reinstall Theo.');
     app.quit();
     return;
   }
@@ -669,6 +760,7 @@ async function start() {
   cat.setSheet(sheet);
   cat.setScale(SIZES[settings.size] || SIZES.Medium);
   cat.restSide = ['left', 'right', 'off'].includes(settings.restSide) ? settings.restSide : 'right';
+  cat.setQuiet(!!settings.quiet);
   toy = new Toy();
   toy.setScale(SIZES[settings.size] || SIZES.Medium);
   cat.toy = toy;
@@ -676,8 +768,8 @@ async function start() {
   cat.arrive(screen.getPrimaryDisplay().workArea);
   cat.noteUse(performance.now() / 1000);
   setToy(settings.toy !== false);
-  // the first start (right after installing): show how to use Theo, once he has landed
-  if (!settings.welcomeShown) setTimeout(() => { if (!quitting) openHelp(); }, TEST ? 0 : 1800);
+  // the first start after installing or updating: show how to use Theo (and what's new), once he has landed
+  if (settings.welcomeShown !== app.getVersion()) setTimeout(() => { if (!quitting) openHelp(); }, TEST ? 0 : 1800);
 
   for (const ev of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(ev, syncOverlays);
 
@@ -694,6 +786,7 @@ async function start() {
   saveSettings();
   keys = new KeyStore(path.join(app.getPath('userData'), 'gemini-key.bin'));
   usage = new Usage(path.join(app.getPath('userData'), 'ask-usage.json')).load();
+  reminders = new Reminders(path.join(app.getPath('userData'), 'reminders.json')).load();
   await keys.load();
   let talkTimer = null;
   talk = new GeminiChat({
@@ -715,6 +808,9 @@ async function start() {
   tray.on('right-click', () => cat.noteUse());
 
   setInterval(focusTick, 1000);
+  setInterval(remindTick, TEST ? 500 : 5000);
+  setInterval(() => nudgeTick(15), 15000);
+  registerShortcuts();
   setInterval(musicPoll, TEST ? 400 : 3000);
   lastTick = performance.now();
   tick();
@@ -724,7 +820,7 @@ async function start() {
       cat, media, opened, clickMenu, handlers,
       menuLabels: () => buildMenu().items.map(i => i.label), // separators appear as ''
       settings: () => settings, hidden: () => hidden,
-      chatWin: () => chatWin, musicWin: () => musicWin, helpWin: () => helpWin, focusWin: () => focusWin, settingsWin: () => settingsWin, focus, notices, focusTick, musicPoll, applySetting, musicSongShown: () => musicShown, talk, keys, usage: () => usage,
+      chatWin: () => chatWin, musicWin: () => musicWin, helpWin: () => helpWin, focusWin: () => focusWin, settingsWin: () => settingsWin, focus, notices, focusTick, musicPoll, applySetting, musicSongShown: () => musicShown, reminders: () => reminders, remindTick, callBack, nudgeTick, nudgeUsed: () => nudgeUsed, setTestIdle: s => { testIdle = s; }, talk, keys, usage: () => usage,
       recent: () => recent,
       overlaysVisible: () => [...overlays.values()].some(o => !o.win.isDestroyed() && o.win.isVisible()),
       toy, catMenuOpen: () => !!catMenu, closeCatMenu: () => { if (catMenu) catMenu.closePopup(); },

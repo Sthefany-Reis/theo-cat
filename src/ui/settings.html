@@ -25,7 +25,23 @@
             <option value="right">Right side</option><option value="left">Left side</option><option value="off">Anywhere</option>
           </select></div>
         <label class="field check"><span>Start with Windows</span><input type="checkbox" id="startWithWindows" data-t="startWithWindows"></label>
-        <div class="field"><span>Your own coats</span><button class="b sm" id="coats" data-t="open-coats">Open coats folder…</button></div>
+      </section>
+
+      <section id="calm">
+        <h2><span aria-hidden="true">&#x1F92B;</span> Calm and breaks</h2>
+        <label class="field check"><span>Quiet mode <small class="muted">(no chasing, dancing, music notes, song names or toy play)</small></span><input type="checkbox" id="quiet" data-t="quiet"></label>
+        <div class="field"><span>Gentle break nudges <small class="muted">(Theo stretches: rest your eyes)</small></span><select id="breakNudge" data-t="breakNudge"></select></div>
+      </section>
+
+      <section id="reminders">
+        <h2><span aria-hidden="true">&#x23F0;</span> Reminders</h2>
+        <div class="field"><span>Coming up <small class="muted" id="remCount" data-t="rem-count"></small></span><button class="b sm" id="openReminders" data-t="open-reminders">Open reminders…</button></div>
+      </section>
+
+      <section id="keys">
+        <h2><span aria-hidden="true">&#x2328;&#xFE0F;</span> Keyboard shortcut</h2>
+        <label class="field check"><span><strong>Ctrl+Alt+T</strong> opens Ask Theo from anywhere</span><input type="checkbox" id="shortcuts" data-t="shortcuts"></label>
+        <div class="field hide" id="taken" data-t="shortcut-taken"><span class="muted"></span></div>
       </section>
 
       <section id="focus">

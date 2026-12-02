@@ -57,6 +57,8 @@ async function launch(extraEnv = {}) {
 }
 const main = (app, fn, arg) => app.evaluate(fn, arg);
 const menu = (app, labels) => main(app, (_e, l) => global.__theo.clickMenu(l), labels);
+// a setting changed the way the Settings window does it
+const setting = (app, key, value) => main(app, (_e, kv) => global.__theo.handlers['settings:set']({ key: kv[0], value: kv[1] }).ok, [key, value]);
 // A picture of the desktop around Theo and his toy (from his overlay window).
 async function catShot(app, name) {
   const g = await main(app, ({ screen }) => {
@@ -90,7 +92,7 @@ async function petFlow() {
     'first start: “How to use Theo” opens, covering the menu, toy, resting spot, Ask Theo and Music');
   await shot(hp, '00-how-to-use');
   await hp.click('[data-t=done]').catch(() => {});
-  await checkWait(async () => !(await main(app, () => !!global.__theo.helpWin())) && (await main(app, () => global.__theo.settings().welcomeShown)) === true, '“Got it!” closes it and it won’t open by itself again');
+  await checkWait(async () => !(await main(app, () => !!global.__theo.helpWin())) && (await main(app, ({ app: a }) => global.__theo.settings().welcomeShown === a.getVersion())), '“Got it!” closes it and it won’t open by itself again (until the next update)');
   await menu(app, ['How to use Theo']);
   const hp2 = await win(app, 'welcome.html', '[data-t=help]');
   check(await hp2.isVisible('[data-t=open-ask]'), 'it can be opened again from the menu (How to use Theo…)');
@@ -100,7 +102,8 @@ async function petFlow() {
 
   check((await main(app, () => global.__theo.settings().coat)) === 'Classic-Theo.json', 'a coat chosen in Tabby carries over to its new name (Classic Theo)');
   const labels = await main(app, () => global.__theo.menuLabels());
-  check(labels.includes('\u{1F431} Switch to Theo Clear') && !labels.some(l => /tabby/i.test(l)), 'the coats are called Classic Theo and Theo Clear, no "Tabby" anywhere');
+  const coatNames = await main(app, () => global.__theo.handlers['settings:get']().choices.coats.map(c => c.name));
+  check(coatNames.join(',') === 'Classic Theo,Theo Clear' && !labels.some(l => /tabby/i.test(l)), 'the coats are called Classic Theo and Theo Clear, no "Tabby" anywhere');
 
   // the right-click menu on Theo closes when you click elsewhere (his overlay takes focus only while it's open)
   const overlay = await waitFor(() => app.windows().find(w => w.url().includes('renderer')), 8000, 'overlay page');
@@ -111,8 +114,10 @@ async function petFlow() {
   await checkWait(async () => !(await main(app, () => global.__theo.catMenuOpen() || global.__theo.overlaysFocusable())), 'once the menu closes, Theo goes back to never taking focus');
   check(labels.indexOf('\u{1F4AC} Ask Theo…') === 2 && labels.indexOf('\u{1F3B5} Music…') === 3,
     'Ask Theo and Music are at the top of the right-click / tray menu');
-  check(['Call Theo here', "Let's play!", 'Time for a nap', 'Chase my cursor', 'Coat', 'Size', 'Hide Theo', 'Say goodbye (quit)'].every(l => labels.includes(l)),
-    'all the original pet controls are still there');
+  check(['Call Theo here', "Let's play!", 'Time for a nap', '🤫 Quiet mode', 'Hide Theo', '⚙ Settings…', 'Say goodbye (quit)'].every(l => labels.includes(l)),
+    'the menu has the everyday things');
+  check(!['Coat', 'Size', 'Chase my cursor', '🧶 Toy', 'Resting spot', 'Start with Windows'].some(l => labels.includes(l)) && labels.length <= 20,
+    '…and is short: size, coat, chase, toy, resting spot and Start with Windows live in Settings');
 
   await menu(app, ['Call Theo here']);
   check((await main(app, () => global.__theo.cat.state)) === 'Airborne', 'Call Theo here: he drops in at the cursor');
@@ -121,23 +126,26 @@ async function petFlow() {
   check((await main(app, () => { global.__theo.clickMenu(["Let's play!"]); return global.__theo.cat.state; })) === 'Chase', "Let's play!: he starts chasing");
   await menu(app, ['Time for a nap']);
   check((await main(app, () => global.__theo.cat.state)) === 'LieDown', 'Time for a nap: he lies down');
-  await menu(app, ['Size', 'Large']);
+  await setting(app, 'size', 'Large');
   check((await main(app, () => global.__theo.cat.scale)) === 0.8 && (await main(app, () => global.__theo.settings().size)) === 'Large', 'Size → Large');
-  await menu(app, ['Size', 'Medium']);
-  await menu(app, ['Chase my cursor']);
+  await setting(app, 'size', 'Medium');
+  await setting(app, 'chase', false);
   check((await main(app, () => global.__theo.settings().chase)) === false && !(await main(app, () => global.__theo.cat.chaseEnabled)), 'Chase my cursor can be switched off');
-  await menu(app, ['Chase my cursor']);
+  await setting(app, 'chase', true);
   const coatBefore = await main(app, () => global.__theo.settings().coat);
-  await menu(app, ['Switch to']);
-  check((await main(app, () => global.__theo.settings().coat)) !== coatBefore, 'Switch coat changes his coat');
-  await menu(app, ['Switch to']);
+  await setting(app, 'coat', coatBefore === 'Theo-Clear.json' ? 'Classic-Theo.json' : 'Theo-Clear.json');
+  check((await main(app, () => global.__theo.settings().coat)) !== coatBefore, 'changing coat changes his coat');
+  await setting(app, 'coat', coatBefore);
   await menu(app, ['Hide Theo']);
   check(!(await main(app, () => global.__theo.overlaysVisible())), 'Hide Theo hides him');
   await menu(app, ['Hide Theo']);
   await checkWait(() => main(app, () => global.__theo.overlaysVisible()), '…and shows him again');
+  // opening Theo again while he's running (e.g. from the Start menu) brings him back, even when hidden
+  await menu(app, ['Hide Theo']);
+  await main(app, () => global.__theo.callBack());
+  check(await main(app, () => global.__theo.overlaysVisible() && global.__theo.cat.state === 'Airborne'), 'opening Theo again while he’s running brings him back into view (even if hidden)');
 
   // the toy: a ball of yarn beside him, which can be switched off and on
-  check(labels.includes('\u{1F9F6} Toy') && labels.includes('Resting spot'), 'the menu has Toy and Resting spot');
   // (Theo may have wandered off during the steps above, so check the toy itself, not how far he is)
   const toyNow = await main(app, () => { const t = global.__theo.toy; return { on: t.enabled, x: t.x, onGround: Math.abs(t.y - (t.groundAt(t.x) - t.r)) < 2 }; });
   check(toyNow.on && toyNow.onGround, 'his toy sits on the taskbar');
@@ -146,14 +154,14 @@ async function petFlow() {
     (await main(app, () => global.__theo.toy.x)) !== toyNow.x, 'the toy rolls when batted and comes to rest');
   const tb = await main(app, ({ screen }) => ({ x: global.__theo.toy.x, y: global.__theo.toy.y, r: global.__theo.toy.r, a: screen.getPrimaryDisplay().workArea }));
   await overlay.screenshot({ path: path.join(OUT, '01-toy.png'), clip: { x: Math.max(0, tb.x - tb.a.x - 160), y: Math.max(0, tb.y - tb.a.y - 160), width: 320, height: 200 } }).catch(() => {});
-  await menu(app, ['Toy']);
+  await setting(app, 'toy', false);
   check(!(await main(app, () => global.__theo.toy.enabled)) && (await main(app, () => global.__theo.cat.renderState().toy)) === null && (await main(app, () => global.__theo.settings().toy)) === false, 'Toy off: it disappears (and that is remembered)');
-  await menu(app, ['Toy']);
+  await setting(app, 'toy', true);
   check(await main(app, () => global.__theo.toy.enabled && !!global.__theo.cat.renderState().toy), 'Toy on: it comes back');
 
   // resting spot: when he isn't being used he goes to one side and rests there
   check((await main(app, () => global.__theo.settings().restSide)) === 'right', 'he rests on the right side by default');
-  await menu(app, ['Resting spot', 'Left side']);
+  await setting(app, 'restSide', 'left');
   check((await main(app, () => global.__theo.cat.restSide)) === 'left' && (await main(app, () => global.__theo.settings().restSide)) === 'left', 'Resting spot → Left side');
   // (toy put away here: bringing it along to his spot is checked in the unit tests)
   await main(app, () => global.__theo.applySetting('toy', false));
@@ -166,7 +174,7 @@ async function petFlow() {
   check(!(await main(app, () => global.__theo.cat.isResting())), 'using him again (here: Call Theo here) ends the resting');
   await main(app, () => global.__theo.applySetting('toy', true));
   await main(app, () => { global.__theo.cat.restAfter = 120; });
-  await menu(app, ['Resting spot', 'Right side']);
+  await setting(app, 'restSide', 'right');
 
   const settingsNow = JSON.parse(fs.readFileSync(path.join(DATA, 'settings.json'), 'utf8'));
   check(settingsNow.spotifyClientId === 'keep-me' && settingsNow.noteHotkey === 'CommandOrControl+Alt+N', 'settings from the older version are kept');
@@ -201,10 +209,17 @@ async function musicFlow() {
 
 async function extrasFlow() {
   console.log('\n4. Focus timer, music, settings and the app icon');
+  const sPrev = JSON.parse(fs.readFileSync(path.join(DATA, 'settings.json'), 'utf8'));
+  fs.writeFileSync(path.join(DATA, 'settings.json'), JSON.stringify(Object.assign(sPrev, { welcomeShown: '2.5.0' })));
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   check(fs.existsSync(path.join(ROOT, 'build', 'icon.png')) && pkg.build.files.includes('build/icon.png') && pkg.build.win.icon === 'build/icon.png',
     'Theo’s face is the app icon (installer, app and every window)');
   const app = await launch();
+  const hpU = await win(app, 'welcome.html', '[data-t=help]');
+  check(await hpU.isVisible('[data-t=help]'), 'after an update, How to use Theo opens once to show what’s new');
+  await hpU.click('[data-t=done]').catch(() => {});
+  await checkWait(async () => (await main(app, ({ app: a }) => global.__theo.settings().welcomeShown === a.getVersion())), '…and not again for this version');
+  check(!/Open coats folder/.test(JSON.stringify(await main(app, () => global.__theo.handlers['settings:get']()))), 'no coats folder any more');
   const labels = await main(app, () => global.__theo.menuLabels());
   check(labels.includes('⏱ Focus timer…') && labels.includes('⚙ Settings…'), 'the menu has Focus timer and Settings');
 
@@ -216,6 +231,9 @@ async function extrasFlow() {
   await fp.click('[data-t=start]');
   await checkWait(async () => (await main(app, () => global.__theo.focus.phase)) === 'focus' && /24:5\d|25:00/.test(await fp.textContent('[data-t=clock]')), 'Start focus: the clock counts down');
   check(await main(app, () => global.__theo.cat.focusing), 'Theo settles down while you focus');
+  check(/^⏱ 2[45]:\d\d$/.test(await main(app, () => global.__theo.cat.renderState().label)), 'a small clock shows the time left above Theo');
+  await sleep(300);
+  await catShot(app, '07a-focus-clock');
   check((await main(app, () => global.__theo.menuLabels())).some(l => /Focus timer \(focusing\)/.test(l)), 'the menu shows a focus session is running');
   await checkWait(async () => ['LieDown', 'Sleeping'].includes(await main(app, () => global.__theo.cat.state)), '…and naps beside you', 20000);
   await fp.click('[data-t=pause]');
@@ -226,6 +244,7 @@ async function extrasFlow() {
   // the focus session ends (moved forward for the test): break time
   await main(app, () => { const f = global.__theo.focus; f.endsAt = Date.now() - 1; global.__theo.focusTick(); });
   check((await main(app, () => global.__theo.focus.phase)) === 'break', 'when focus time is up, the break starts by itself');
+  check(/^☕ [45]:\d\d$/.test(await main(app, () => global.__theo.cat.renderState().label)), '…and the clock above him shows the break');
   check((await main(app, () => global.__theo.notices.at(-1).title)) === 'Time for a break! 🐾', '…with a Windows notification');
   check(!(await main(app, () => global.__theo.cat.focusing)) && ['WakeUp', 'Stretch', 'Idle'].includes(await main(app, () => global.__theo.cat.state)), '…and Theo wakes up and stretches');
   await checkWait(async () => /Break/.test(await fp.textContent('[data-t=phase]')) && /4:5\d|5:00/.test(await fp.textContent('[data-t=clock]')), 'the card counts down the 5-minute break');
@@ -236,6 +255,7 @@ async function extrasFlow() {
   await fp.click('[data-t=start]');
   await fp.click('[data-t=stop]');
   await checkWait(async () => (await main(app, () => global.__theo.focus.phase)) === 'idle' && !(await main(app, () => global.__theo.cat.focusing)), 'Stop ends the session and Theo is free again');
+  check((await main(app, () => global.__theo.cat.renderState().label)) === '', '…and the clock above him goes away');
   await main(app, () => global.__theo.applySetting('restSide', 'right'));
 
   // ---- his new drawings: playing with the yarn, and dancing
@@ -295,13 +315,67 @@ async function extrasFlow() {
   check(!(await main(app, () => global.__theo.cat.music)), '…then Theo ignores the music');
   await sp.check('[data-t=musicReacts]');
   const menuNow = await main(app, () => global.__theo.menuLabels());
-  check(menuNow.includes('Coat') && (await main(app, () => global.__theo.settings().restSide)) === 'left', 'the menu and Settings share the same settings');
+  check(menuNow.includes('⚙ Settings…') && (await main(app, () => global.__theo.settings().restSide)) === 'left', 'Settings changes are saved straight away');
   check(/Not added yet/.test(await sp.textContent('[data-t=key-state]')), 'Settings shows whether your Gemini key is added');
   await sp.click('[data-t=open-ask]');
   await checkWait(async () => main(app, () => !!global.__theo.chatWin()), '“Open Ask Theo” opens the chat');
   await shot(sp, '08-settings');
   await main(app, () => global.__theo.applySetting('restSide', 'right'));
   await main(app, () => { global.__theo.applySetting('focusMinutes', 25); global.__theo.applySetting('breakMinutes', 5); });
+
+  // ---- reminders
+  check((await main(app, () => global.__theo.menuLabels())).includes('⏰ Reminders…'), 'the menu has Reminders');
+  await menu(app, ['Reminders']);
+  const rp = await win(app, 'reminders.html', '[data-t=remind-input]');
+  check(await rp.isVisible('[data-t=remind-none]'), 'no reminders to start with');
+  await rp.fill('[data-t=remind-input]', 'in 10 minutes take the washing out');
+  await rp.press('[data-t=remind-input]', 'Enter');
+  await checkWait(async () => (await rp.locator('[data-t=remind-item]').count()) === 1 && /Got it/.test(await rp.textContent('[data-t=remind-msg]')), '“in 10 minutes take the washing out” is added');
+  check(/today|tomorrow/.test(await rp.textContent('[data-t=remind-item]')) && /Take the washing out/.test(await rp.textContent('[data-t=remind-item]')), '…showing when and what');
+  check((await main(app, () => global.__theo.menuLabels())).includes('⏰ Reminders (1)…'), '…and the menu shows how many are coming up');
+  await rp.fill('[data-t=remind-input]', 'take a break whenever');
+  await rp.press('[data-t=remind-input]', 'Enter');
+  await checkWait(async () => /When should I remind you/.test(await rp.textContent('[data-t=remind-msg]')), 'without a time, Theo asks when (instead of guessing)');
+  await shot(rp, '09-reminders');
+  await rp.click('[data-t=remind-remove]');
+  await checkWait(async () => (await rp.locator('[data-t=remind-item]').count()) === 0, 'a reminder can be removed');
+  await main(app, () => { const c = global.__theo.cat; c.goTo('Sleeping', 999); global.__theo.reminders().add(Date.now() + 200, 'Submit the form'); });
+  await checkWait(async () => (await main(app, () => (global.__theo.notices.at(-1) || {}).body)) === 'Submit the form', 'when it’s time, a Windows notification shows the reminder', 5000);
+  check(await main(app, () => global.__theo.cat.particles.some(p => p.text === '⏰ Submit the form')) && ['WakeUp', 'Stretch', 'Idle'].includes(await main(app, () => global.__theo.cat.state)),
+    '…and Theo wakes up and shows it in a bubble');
+  await main(app, () => global.__theo.reminders().add(Date.now() - 30 * 60000, 'Call Mum'));
+  await checkWait(async () => /Call Mum \(missed: it was due/.test(await main(app, () => (global.__theo.notices.at(-1) || {}).body)), 'a reminder missed while Theo wasn’t running still comes, marked as missed', 5000);
+
+  // ---- quiet mode
+  check((await main(app, () => global.__theo.menuLabels())).includes('🤫 Quiet mode'), 'the menu has Quiet mode');
+  await menu(app, ['Quiet mode']);
+  check(await main(app, () => global.__theo.settings().quiet && global.__theo.cat.quiet), 'Quiet mode switches on from the menu (and is remembered)');
+  await main(app, () => { const c = global.__theo.cat; c.setMusic(false); c.goTo('Sitting', 30); c.particles = []; global.__theo.media.fake.playing = true; });
+  await sleep(2500);
+  check(await main(app, () => global.__theo.cat.music && global.__theo.cat.state !== 'Dance' && !global.__theo.cat.particles.some(p => /[♪♫🎵]/.test(p.text))),
+    '…music plays but Theo stays calm: no dancing, notes or song names');
+  check(await main(app, () => { const c = global.__theo.cat; c.chaseEnabled = true; c.cursorSpeed = 5000; return !c.isBusy() || c.state !== 'Chase'; }), '…and he doesn’t chase the cursor');
+  await menu(app, ['Quiet mode']);
+  check(!(await main(app, () => global.__theo.settings().quiet || global.__theo.cat.quiet)), 'Quiet mode switches off again');
+  await main(app, () => { global.__theo.media.fake.playing = false; });
+
+  // ---- gentle break nudges
+  check((await main(app, () => global.__theo.settings().breakNudge)) === 0, 'break nudges are off unless you choose them');
+  check(await setting(app, 'breakNudge', 20), 'Settings: nudge every 20 minutes');
+  await main(app, () => { global.__theo.setTestIdle(0); const c = global.__theo.cat; c.goTo('Sitting', 30); c.particles = []; global.__theo.nudgeTick(19 * 60); });
+  check(!(await main(app, () => global.__theo.cat.particles.some(p => /Look away/.test(p.text)))), 'no nudge before 20 minutes of use');
+  await main(app, () => global.__theo.nudgeTick(60));
+  check(await main(app, () => global.__theo.cat.particles.some(p => p.text === '👀 Look away for 20 seconds') && ['Stretch', 'WakeUp'].includes(global.__theo.cat.state)),
+    'after 20 minutes of use, Theo stretches and suggests looking away');
+  await main(app, () => { global.__theo.nudgeTick(15 * 60); global.__theo.setTestIdle(400); global.__theo.nudgeTick(15); });
+  check((await main(app, () => global.__theo.nudgeUsed())) === 0, 'time away from the computer counts as a break');
+  await main(app, () => global.__theo.setTestIdle(0));
+  await setting(app, 'breakNudge', 0);
+
+  // ---- shortcuts
+  check(await main(app, () => global.__theo.settings().shortcuts !== false), 'keyboard shortcuts are on by default');
+  check(await setting(app, 'shortcuts', false) && !(await main(app, () => global.__theo.settings().shortcuts)), 'they can be switched off in Settings');
+  await setting(app, 'shortcuts', true);
   await app.close();
 }
 
@@ -424,6 +498,16 @@ async function chatFlow() {
   await cp.press('[data-t=input]', 'Enter');
   await checkWait(async () => (await cp.locator('[data-t=msg-assistant]').last().textContent()).includes('5 December') && !(await cp.isVisible('[data-t=banner]')), 'once it works again, the same question sends fine');
 
+  // a reminder typed in the chat: Theo sets it himself, nothing goes to Google
+  const nBefore = mock.state.requests.length;
+  await cp.fill('[data-t=input]', 'remind me in 30 minutes to stretch my legs');
+  await cp.press('[data-t=input]', 'Enter');
+  await checkWait(async () => /I’ll remind you/.test(await cp.locator('[data-t=msg-assistant]').last().textContent()), '“remind me in 30 minutes …” in the chat sets a reminder');
+  check(mock.state.requests.length === nBefore && (await main(app, () => global.__theo.reminders().upcoming().map(r => r.text))).includes('Stretch my legs'), '…without sending anything to Google');
+  await main(app, () => { const r = global.__theo.reminders(); for (const x of r.upcoming()) r.remove(x.id); });
+
+  await checkWait(async () => !(await main(app, () => global.__theo.talk.busy)), 'answers finished');
+
   // closing and reopening keeps the conversation and the unsent text
   const count = await cp.locator('.m').count();
   await cp.fill('[data-t=input]', 'half-typed thought');
@@ -439,8 +523,9 @@ async function chatFlow() {
   await cp.click('[data-t=new-chat]');
   await checkWait(async () => (await cp.locator('.m').count()) === 0 && await cp.isVisible('[data-t=empty]'), 'New chat clears the conversation');
   check((await cp.locator('[data-t=recent-item]').count()) >= 4, 'the empty chat lists your recent questions');
+  const wanted = await cp.locator('[data-t=recent-item]').first().getAttribute('title');
   await cp.locator('[data-t=recent-item]').first().click();
-  check((await cp.inputValue('[data-t=input]')) === 'Which deadline is first?', 'clicking one puts it back in the box');
+  check((await cp.inputValue('[data-t=input]')) === wanted && wanted.length > 0, 'clicking one puts it back in the box');
   await cp.press('[data-t=input]', 'Enter');
   await checkWait(async () => (await cp.locator('[data-t=msg-assistant]').count()) === 1, '…ready to ask again');
   check(!mock.state.requests.at(-1).body.previous_interaction_id, '…and a new chat starts a fresh conversation');

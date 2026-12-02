@@ -19,11 +19,16 @@ function render(s) {
   options($('coat'), s.choices.coats);
   options($('focusMinutes'), s.choices.focusMinutes, v => `${v} minutes`);
   options($('breakMinutes'), s.choices.breakMinutes, v => `${v} minutes`);
+  options($('breakNudge'), s.choices.breakNudge, v => v ? `every ${v} minutes` : 'Off');
   const v = s.values;
   for (const k of ['size', 'coat', 'restSide']) $(k).value = v[k];
   $('focusMinutes').value = String(v.focusMinutes);
+  $('breakNudge').value = String(v.breakNudge);
+  $('remCount').textContent = `(${s.reminders})`;
+  $('taken').classList.toggle('hide', !(s.shortcutTaken && s.shortcutTaken.length));
+  $('taken').firstElementChild.textContent = s.shortcutTaken && s.shortcutTaken.length ? `⚠ ${s.shortcutTaken.join(' and ')} ${s.shortcutTaken.length > 1 ? 'are' : 'is'} already used by another app, so ${s.shortcutTaken.length > 1 ? 'they don’t' : 'it doesn’t'} work for Theo.` : '';
   $('breakMinutes').value = String(v.breakMinutes);
-  for (const k of ['chase', 'toy', 'startWithWindows', 'musicReacts', 'nowPlaying']) $(k).checked = !!v[k];
+  for (const k of ['chase', 'toy', 'startWithWindows', 'musicReacts', 'nowPlaying', 'quiet', 'shortcuts']) $(k).checked = !!v[k];
   $('nowPlaying').disabled = !v.musicReacts;
   $('keyState').textContent = s.hasKey ? 'Saved ✓ (encrypted on this computer)' : 'Not added yet';
   $('recentCount').textContent = `(${s.recentCount} saved)`;
@@ -44,10 +49,10 @@ async function set(key, value) {
   said(r && r.ok ? 'Saved ✓' : 'That couldn’t be changed.');
 }
 
-for (const k of ['size', 'coat', 'restSide', 'focusMinutes', 'breakMinutes']) $(k).addEventListener('change', e => set(k, e.target.value));
-for (const k of ['chase', 'toy', 'startWithWindows', 'musicReacts', 'nowPlaying']) $(k).addEventListener('change', e => set(k, e.target.checked));
-$('coats').onclick = () => call('settings:open-coats');
+for (const k of ['size', 'coat', 'restSide', 'focusMinutes', 'breakMinutes', 'breakNudge']) $(k).addEventListener('change', e => set(k, e.target.value));
+for (const k of ['chase', 'toy', 'startWithWindows', 'musicReacts', 'nowPlaying', 'quiet', 'shortcuts']) $(k).addEventListener('change', e => set(k, e.target.checked));
 $('openFocus').onclick = () => call('settings:open-focus');
+$('openReminders').onclick = () => call('settings:open-reminders');
 $('openAsk').onclick = () => call('settings:open-ask');
 $('openHelp').onclick = () => call('settings:open-help');
 $('clearRecent').onclick = async () => { await call('chat:clear-recent'); render(await call('settings:get')); said('Recent questions cleared ✓'); };

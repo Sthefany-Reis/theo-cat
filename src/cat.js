@@ -62,6 +62,8 @@ class Cat {
     this.focusing = false;       // a focus session is running: he naps beside you until the break
     this.music = false; this.noteT = 0;   // music is playing: notes float up and he dances / hops along
     this.toyStage = ''; this.danceLeft = 0;   // the drawn "play with the toy" and "dance" animations
+    this.quiet = false;          // quiet mode: no chasing, zoomies, music notes, dancing or toy play
+    this.label = '';             // a small line above his head (the focus timer's clock)
     // resting spot: after restAfter seconds without being used, he settles on one side of the main screen
     this.restSide = 'right'; this.restAfter = 120; this.restArea = null; this.lastUse = 0;
   }
@@ -142,7 +144,7 @@ class Cat {
       this.goTo('Petted');
 
     // noticing a fast-moving cursor nearby -> chase it
-    if (this.chaseEnabled && !this.thinking && !this.isResting(now) && now >= this.chaseCooldown && this.energy > 15 && !this.mouseDown &&
+    if (this.chaseEnabled && !this.quiet && !this.thinking && !this.isResting(now) && now >= this.chaseCooldown && this.energy > 15 && !this.mouseDown &&
         (s === 'Idle' || s === 'Walk' || s === 'Sitting' || (s === 'Play' && !this.chasePaw)) &&
         this.cursorSpeed > 900 && dist(cursor, { x: this.x, y: this.y - 80 * this.scale }) < 700) {
       if (Math.random() < 0.6) this.startChase(now); else this.chaseCooldown = now + 4;
@@ -150,7 +152,7 @@ class Cat {
 
     // a rolling or thrown toy is hard to resist (unless he's tired, busy or resting)
     const toy = this.toy;
-    if (toy && toy.enabled && !toy.held && toy.speed > 260 * this.scale && now >= this.toyCooldown &&
+    if (toy && toy.enabled && !toy.held && !this.quiet && toy.speed > 260 * this.scale && now >= this.toyCooldown &&
         !this.thinking && this.energy > 20 && !this.isResting(now) &&
         (s === 'Idle' || s === 'Walk' || s === 'Sitting' || (s === 'Play' && !this.chasePaw))) {
       this.toyBats = 1 + Math.floor(Math.random() * 3);
@@ -310,15 +312,15 @@ class Cat {
       Math.abs(this.cursor.x - this.x) < 900;
     const w = [
       30,                                              // 0 wander (walk)
-      14 * e,                                          // 1 zoomies (run)
+      this.quiet ? 0 : 14 * e,                         // 1 zoomies (run)
       16,                                              // 2 sit for a while
       8 * e,                                           // 3 sit and play
       3 + 45 * tired * tired + (isNight() ? 25 : 0),   // 4 nap
       5,                                               // 5 stretch
       5 * e,                                           // 6 hop
-      cursorNearby ? 12 * e : 0,                       // 7 hunt the cursor
-      toyNear ? 24 * e : 0,                            // 8 play with the toy
-      this.music ? 20 * (0.4 + e) : 0,                 // 9 hop along to the music
+      cursorNearby && !this.quiet ? 12 * e : 0,        // 7 hunt the cursor
+      toyNear && !this.quiet ? 24 * e : 0,             // 8 play with the toy
+      this.music && !this.quiet ? 20 * (0.4 + e) : 0,  // 9 hop along to the music
     ];
     switch (weightedPick(w)) {
       case 0: this.startWander(false); break;
@@ -441,7 +443,7 @@ class Cat {
   // Not in use: go to the resting spot, then mostly nap or sit there (facing into the screen).
   restNext() {
     const rx = this.restX(), sc = this.scale, toy = this.toy;
-    const toyFree = toy && toy.enabled && !toy.held && this.energy > 15 && !this.focusing;
+    const toyFree = toy && toy.enabled && !toy.held && this.energy > 15 && !this.focusing && !this.quiet;
     if (toyFree && Math.abs(toy.x - rx) > 220 * sc) {               // bring the toy home first
       this.toyHome = true; this.toyBats = 8; this.goTo('ToyChase'); return;
     }
@@ -452,7 +454,7 @@ class Cat {
     }
     this.face(this.restSide === 'left' ? 1 : -1);
     const r = Math.random();
-    if (this.music && !this.focusing && r < 0.3 && this.startDance()) return;                          // a little dance
+    if (this.music && !this.focusing && !this.quiet && r < 0.3 && this.startDance()) return;                          // a little dance
     if (toyFree && r < 0.2) { this.toyHome = true; this.toyBats = 1; this.goTo('ToyChase'); return; }   // a lazy pat
     if (this.focusing || r < 0.65) this.goTo('LieDown');                   // focus time: a proper nap
     else if (r < 0.92) this.goTo('SitDown');
@@ -722,15 +724,44 @@ class Cat {
     this.music = !!on;
     if (!on) { this.noteT = 0; return; }
     // the music just started: if he's awake and free, he dances straight away
-    if (starting && !this.focusing && !this.thinking && ['Idle', 'Sitting', 'Walk', 'Play'].includes(this.state)) this.startDance();
+    if (starting && !this.focusing && !this.quiet && !this.thinking && ['Idle', 'Sitting', 'Walk', 'Play'].includes(this.state)) this.startDance();
   }
   musicTick(dt) {
-    if (!this.music || this.thinking || ['Sleeping', 'LieDown', 'WakeUp', 'Dragged', 'Dance'].includes(this.state)) return;   // (his dance drawings have their own notes)
+    if (!this.music || this.quiet || this.thinking || ['Sleeping', 'LieDown', 'WakeUp', 'Dragged', 'Dance'].includes(this.state)) return;   // (his dance drawings have their own notes)
     this.noteT -= dt;
     if (this.noteT <= 0) { this.noteT = rand(1.2, 2.2); this.spawnNote(); }
   }
   spawnNote() { this.spawn(Math.random() < 0.5 ? '♪' : '♫', '#7a5cc4', 17, rand(-14, 14), -26, 2.2, 1, 'symbol', 10); }
   // A new song: a little "now playing" bubble above his head.
+  // Quiet mode: he calms right down (anything lively stops now).
+  setQuiet(on) {
+    this.quiet = !!on;
+    if (!on) return;
+    this.chaseUntil = 0; this.toyBats = 0;
+    if (['Chase', 'ToyChase', 'ToyPlay', 'Dance', 'Run'].includes(this.state)) this.goTo('Idle', 1);
+  }
+
+  // A speech bubble above his head (reminders, nudges).
+  say(text, life = 7) {
+    const t = String(text || '').replace(/\s+/g, ' ').trim();
+    if (t) this.spawn(t.length > 60 ? t.slice(0, 59) + '…' : t, '#7a4a12', 22, 0, -3, life, 0, 'text', 0);
+  }
+  // A reminder is due: he gets up (wakes if asleep), says "!" and shows it.
+  remind(text) {
+    this.lastUse = this.now;
+    this.energy = Math.max(this.energy, 60);
+    this.spawnBang();
+    if (this.state === 'Sleeping' || this.state === 'LieDown') this.goTo('WakeUp');
+    else if (!['Airborne', 'Dragged', 'Crouch', 'Land'].includes(this.state)) this.goTo('Stretch');
+    this.say(text, 9);
+  }
+  // A gentle break nudge: a big stretch and a suggestion to rest your eyes.
+  nudge() {
+    if (this.state === 'Sleeping' || this.state === 'LieDown') this.goTo('WakeUp');
+    else if (!['Airborne', 'Dragged', 'Crouch', 'Land', 'ToyPlay'].includes(this.state)) this.goTo('Stretch');
+    this.say('👀 Look away for 20 seconds', 8);
+  }
+
   showSong(text) {
     const t = String(text || '').replace(/\s+/g, ' ').trim();
     if (!t) return;
@@ -789,6 +820,8 @@ class Cat {
       prev: this.fade < 1 ? this.prev : null,
       fade: this.fade,
       toy: this.toy ? this.toy.renderState() : null,
+      label: this.label || '',
+      labelAt: this.label ? this.catRect() : null,   // just above his body, whatever his pose
       particles: this.particles.map(p => ({
         text: p.text, color: p.color, x: p.x, y: p.y, size: p.size, font: p.font,
         alpha: Math.max(0, Math.min(1, Math.min(p.age / 0.2, (p.life - p.age) / 0.5))),

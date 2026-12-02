@@ -160,6 +160,21 @@ function draw() {
   ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round';
   let tx0 = Infinity, tx1 = -Infinity, ty0 = Infinity, ty1 = -Infinity;   // where text was drawn
+  // the focus timer's clock, in a small rounded tag just above his head
+  if (state.label) {
+    const fs = Math.max(11, Math.round(15 * ps * 1.4));
+    ctx.font = `600 ${fs}px "Segoe UI", system-ui, sans-serif`;
+    const tw = ctx.measureText(state.label).width, padX = fs * 0.55, h = fs * 1.5;
+    const at = state.labelAt;   // his body (screen DIPs): centre the tag just above it
+    const lx = at ? (at.x + at.w / 2 - origin.x) * d : left + w / 2;
+    const ly = at ? (at.y - origin.y) * d - h / 2 - 4 * d : top + Math.round((state.head - 4) * ps) - h / 2;
+    ctx.globalAlpha = 0.92;
+    ctx.fillStyle = '#fffaf4'; ctx.strokeStyle = 'rgba(122,74,18,0.35)'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.roundRect(lx - tw / 2 - padX, ly - h / 2, tw + 2 * padX, h, h / 2); ctx.fill(); ctx.stroke();
+    ctx.globalAlpha = 1; ctx.fillStyle = '#7a4a12';
+    ctx.fillText(state.label, lx, ly + 1);
+    tx0 = lx - tw / 2 - padX - 2; tx1 = lx + tw / 2 + padX + 2; ty0 = ly - h / 2 - 2; ty1 = ly + h / 2 + 2;
+  }
   for (const q of state.particles) {
     if (q.alpha <= 0) continue;
     const em = q.size * ps;

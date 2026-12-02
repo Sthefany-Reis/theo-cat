@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'">
+  <title>Reminders</title>
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body class="card-window">
+  <div class="card" id="card">
+    <div class="head">
+      <h1>Reminders</h1>
+      <span class="sub" id="count" data-t="count"></span>
+      <button class="icon" id="close" title="Close (Esc). Reminders still go off." aria-label="Close">&times;</button>
+    </div>
+    <div class="body">
+      <div class="remind-add">
+        <input id="text" data-t="remind-input" placeholder="at 3pm submit the form" autocomplete="off" spellcheck="true" aria-label="What and when">
+        <button class="b primary" id="add" data-t="remind-add">Add</button>
+      </div>
+      <div class="msg muted small" id="msg" data-t="remind-msg">Try “in 20 minutes take the washing out” or “tomorrow at 9 book the dentist”.</div>
+      <div class="remind-list" id="list" data-t="remind-list"></div>
+    </div>
+    <div class="foot">
+      <span class="grow">You can also type “remind me …” in Ask Theo.</span>
+    </div>
+  </div>
+  <script src="reminders.js"></script>
+</body>
+</html>

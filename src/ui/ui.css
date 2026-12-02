@@ -197,3 +197,22 @@ body.need-key .chat-head .chat-only { display: none; }
 .focus-note { color: var(--muted); font-size: 12.5px; margin: 8px 0 2px; min-height: 36px; }
 .focus-ctl .b { width: auto; height: auto; padding: 6px 14px; font-size: 13px; }
 .composer .row .grow.warn { color: var(--danger); }
+
+/* ---------- Reminders card */
+.remind-add { display: flex; gap: 8px; }
+.remind-add input { flex: 1; min-width: 0; padding: 7px 10px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; }
+.remind-add input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.card .msg.small { font-size: 12px; margin: 6px 0 8px; }
+.card .msg.ok { color: var(--ok); }
+.remind-list { max-height: 170px; overflow-y: auto; }
+.remind-item { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.remind-item .when { color: var(--accent); font-weight: 600; white-space: nowrap; }
+.remind-item .what { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.remind-item .icon { width: 24px; height: 24px; font-size: 14px; }
+
+/* ---------- Ask Theo: "Ask about this" (copied text waiting for a question) */
+.quote { margin-bottom: 8px; padding: 8px 10px; border-radius: 10px; background: var(--bg-2); border: 1px solid var(--line); }
+.quote-head { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.quote-head .grow { flex: 1; }
+.quote-text { margin: 4px 0 6px; font-size: 12.5px; white-space: pre-wrap; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.quote-chips { display: flex; flex-wrap: wrap; gap: 6px; }

@@ -215,8 +215,8 @@ function grow() { input.style.height = 'auto'; input.style.height = Math.min(200
 function saveDraftSoon() { clearTimeout(saveDraftSoon.t); saveDraftSoon.t = setTimeout(() => call('chat:draft', input.value), 300); }
 input.addEventListener('input', () => { grow(); saveDraftSoon(); });
 
-async function send() {
-  const text = input.value.trim();
+async function send(ask) {
+  let text = (typeof ask === 'string' ? ask : input.value).trim();
   if (!text || busy) return;
   if (!hasKey) { showSetup(true, 'Add your free Gemini API key to start asking.'); return; }
   banner('');
@@ -231,7 +231,7 @@ async function send() {
   }
   render();
 }
-$('send').onclick = send;
+$('send').onclick = () => send();
 $('stop').onclick = () => call('talk:stop');
 input.addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }

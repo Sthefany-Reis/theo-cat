@@ -84,6 +84,16 @@ class GeminiChat {
   view() { return this.messages.map(m => ({ id: m.id, role: m.role, text: m.text, status: m.status, error: m.error || null })); }
 
   newChat() { this.stop(); this.messages = []; this.lastId = null; this.emit('update'); }
+
+  // A question Theo answers himself (e.g. "remind me at 3pm to …"): shown in the chat like any
+  // other, but nothing is sent to Google.
+  note(question, answer) {
+    this.messages.push(
+      { id: 'm' + ++this.seq, role: 'user', text: String(question), status: 'done' },
+      { id: 'm' + ++this.seq, role: 'assistant', text: String(answer), status: 'done', error: null },
+    );
+    this.emit('update');
+  }
   stop() { if (this.active) this.active.abort(); }
 
   headers(key) {
