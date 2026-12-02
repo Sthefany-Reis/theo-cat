@@ -64,6 +64,8 @@ class Cat {
     this.toyStage = ''; this.danceLeft = 0;   // the drawn "play with the toy" and "dance" animations
     this.quiet = false;          // quiet mode: no chasing, zoomies, music notes, dancing or toy play
     this.label = '';             // a small line above his head (the focus timer's clock)
+    this.notices = [];           // reminders that went off: shown above him until he's clicked
+    this.song = '';              // what's playing ("Title — Artist"): shown while the mouse is over him
     // resting spot: after restAfter seconds without being used, he settles on one side of the main screen
     this.restSide = 'right'; this.restAfter = 120; this.restArea = null; this.lastUse = 0;
   }
@@ -194,6 +196,7 @@ class Cat {
       case 'Sitting':
         this.targetVx = 0;
         if (this.thinking) { this.stateT = 0; break; } // stays sat while thinking
+        if (this.music && !this.quiet && !this.focusing && this.stateT > 1.5 && this.stateT > Math.min(this.stateDur, 2.5) && this.startDance()) break;
         if (this.stateT > this.stateDur) {
           const r = Math.random();
           if (r < 0.25) this.goTo('Play', rand(2.5, 6));
@@ -232,7 +235,7 @@ class Cat {
         if (this.player.done) {
           if (this.player.anim.name === 'danceA') this.setAnim('danceB');
           else if (--this.danceLeft > 0 && this.music) this.setAnim('danceA');
-          else this.goTo('Sitting', rand(2, 5));
+          else this.goTo('Sitting', this.music ? rand(1, 2.5) : rand(2, 5));
         }
         break;
 
@@ -320,7 +323,7 @@ class Cat {
       5 * e,                                           // 6 hop
       cursorNearby && !this.quiet ? 12 * e : 0,        // 7 hunt the cursor
       toyNear && !this.quiet ? 24 * e : 0,             // 8 play with the toy
-      this.music && !this.quiet ? 20 * (0.4 + e) : 0,  // 9 hop along to the music
+      this.music && !this.quiet ? 300 : 0,             // 9 dance: while music plays, it's what he mostly does
     ];
     switch (weightedPick(w)) {
       case 0: this.startWander(false); break;
@@ -423,7 +426,7 @@ class Cat {
   // His dance drawings: sway, bow, wave, stand up, hop, swish his tail, wiggle, content.
   startDance() {
     if (!this.canDraw('danceA')) return false;
-    this.danceLeft = 1 + Math.floor(Math.random() * 2);
+    this.danceLeft = 2 + Math.floor(Math.random() * 2);
     this.goTo('Dance');
     return true;
   }
@@ -454,7 +457,7 @@ class Cat {
     }
     this.face(this.restSide === 'left' ? 1 : -1);
     const r = Math.random();
-    if (this.music && !this.focusing && !this.quiet && r < 0.3 && this.startDance()) return;                          // a little dance
+    if (this.music && !this.focusing && !this.quiet && r < 0.85 && this.startDance()) return;                          // a little dance
     if (toyFree && r < 0.2) { this.toyHome = true; this.toyBats = 1; this.goTo('ToyChase'); return; }   // a lazy pat
     if (this.focusing || r < 0.65) this.goTo('LieDown');                   // focus time: a proper nap
     else if (r < 0.92) this.goTo('SitDown');
@@ -671,6 +674,13 @@ class Cat {
     const s = this.state;
     if (s === 'Airborne' || s === 'Crouch' || s === 'Land') return;
 
+    if (this.notices.length) {           // a reminder is showing: this click means "got it"
+      this.notices.shift();
+      this.clickTimes = [];
+      this.spawnHeart();
+      return;
+    }
+
     if (this.clickTimes.length >= 4) { this.clickTimes = []; this.spawnBang(); this.runAwayFromCursor(); return; } // too much!
 
     // Asleep: one click just makes him stir; a double-click wakes him up (he stretches and gets going).
@@ -753,7 +763,8 @@ class Cat {
     this.spawnBang();
     if (this.state === 'Sleeping' || this.state === 'LieDown') this.goTo('WakeUp');
     else if (!['Airborne', 'Dragged', 'Crouch', 'Land'].includes(this.state)) this.goTo('Stretch');
-    this.say(text, 9);
+    const t = String(text).replace(/s+/g, ' ').trim();
+    this.notices.push(t.length > 48 ? t.slice(0, 47) + '…' : t);   // stays above him until you click him
   }
   // A gentle break nudge: a big stretch and a suggestion to rest your eyes.
   nudge() {
@@ -821,7 +832,9 @@ class Cat {
       fade: this.fade,
       toy: this.toy ? this.toy.renderState() : null,
       label: this.label || '',
-      labelAt: this.label ? this.catRect() : null,   // just above his body, whatever his pose
+      song: this.hovering && this.music && this.song ? '🎵 ' + (this.song.length > 46 ? this.song.slice(0, 45) + '…' : this.song) : '',
+      notice: this.notices.length ? this.notices[0] + (this.notices.length > 1 ? `  (+${this.notices.length - 1})` : '') : '',
+      labelAt: this.label || this.notices.length || (this.hovering && this.music && this.song) ? this.catRect() : null,   // just above his body, whatever his pose
       particles: this.particles.map(p => ({
         text: p.text, color: p.color, x: p.x, y: p.y, size: p.size, font: p.font,
         alpha: Math.max(0, Math.min(1, Math.min(p.age / 0.2, (p.life - p.age) / 0.5))),

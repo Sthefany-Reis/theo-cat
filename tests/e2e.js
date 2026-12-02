@@ -201,6 +201,16 @@ async function musicFlow() {
   await mp.click('[data-t=open-spotify]');
   await sleep(200);
   check((await main(app, () => global.__theo.opened.slice())).includes('spotify:'), 'Open Spotify launches the Spotify app');
+  await checkWait(async () => /Playing in the Spotify app/.test(await mp.textContent('[data-t=from]')), 'the card says it’s playing in the Spotify app');
+  // the Spotify website, playing in a browser
+  await mp.click('[data-t=open-spotify-web]');
+  await checkWait(async () => (await main(app, () => global.__theo.opened.slice())).includes('https://open.spotify.com/'), '“Website” opens open.spotify.com in the browser');
+  await main(app, () => { Object.assign(global.__theo.media.fake, { source: 'browser', browser: 'Chrome', title: 'Website Song', artist: 'Web Artist', playing: true }); });
+  await checkWait(async () => (await mp.textContent('[data-t=track]')) === 'Website Song' && /Playing in Chrome/.test(await mp.textContent('[data-t=from]')), 'Spotify on the website (in Chrome) shows on the card too');
+  const nCalls = await main(app, () => global.__theo.media.calls.length);
+  await mp.click('[data-t=next]');
+  await checkWait(async () => (await main(app, () => global.__theo.media.calls.length)) === nCalls + 1, '…and the buttons control it');
+  await main(app, () => { Object.assign(global.__theo.media.fake, { source: 'app', browser: '', playing: false }); });
   await shot(mp, '02-music');
   await main(app, () => { global.__theo.media.fake.running = false; });
   await checkWait(async () => (await mp.textContent('[data-t=track]')) === 'Spotify isn’t open', 'Spotify closed: explained, the card keeps working');
@@ -341,10 +351,16 @@ async function extrasFlow() {
   await checkWait(async () => (await rp.locator('[data-t=remind-item]').count()) === 0, 'a reminder can be removed');
   await main(app, () => { const c = global.__theo.cat; c.goTo('Sleeping', 999); global.__theo.reminders().add(Date.now() + 200, 'Submit the form'); });
   await checkWait(async () => (await main(app, () => (global.__theo.notices.at(-1) || {}).body)) === 'Submit the form', 'when it’s time, a Windows notification shows the reminder', 5000);
-  check(await main(app, () => global.__theo.cat.particles.some(p => p.text === '⏰ Submit the form')) && ['WakeUp', 'Stretch', 'Idle'].includes(await main(app, () => global.__theo.cat.state)),
-    '…and Theo wakes up and shows it in a bubble');
+  check((await main(app, () => global.__theo.cat.renderState().notice)) === '⏰ Submit the form' && !['Sleeping', 'LieDown'].includes(await main(app, () => global.__theo.cat.state)),
+    '…and Theo wakes up and shows it above his head');
+  await sleep(12000);
+  check((await main(app, () => global.__theo.cat.renderState().notice)) === '⏰ Submit the form', 'the reminder stays shown until you click Theo');
+  await catShot(app, '09b-reminder-tag');
+  await main(app, () => { const c = global.__theo.cat; c.goTo('Idle', 5); c.onClicked(); });
+  check((await main(app, () => global.__theo.cat.renderState().notice)) === '', 'clicking Theo dismisses it');
   await main(app, () => global.__theo.reminders().add(Date.now() - 30 * 60000, 'Call Mum'));
   await checkWait(async () => /Call Mum \(missed: it was due/.test(await main(app, () => (global.__theo.notices.at(-1) || {}).body)), 'a reminder missed while Theo wasn’t running still comes, marked as missed', 5000);
+  await main(app, () => { global.__theo.cat.notices = []; });
 
   // ---- quiet mode
   check((await main(app, () => global.__theo.menuLabels())).includes('🤫 Quiet mode'), 'the menu has Quiet mode');

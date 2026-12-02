@@ -212,3 +212,49 @@ test('music: he dances straight away when it starts (his drawn dance), then agai
   c.focusing = true; c.music = false; c.goTo('Sitting', 10); c.setMusic(true);
   assert.notStrictEqual(c.state, 'Dance', 'not during a focus session');
 });
+
+test('a reminder stays above him until he is clicked, one per click', () => {
+  const c = makeCat();
+  c.goTo('Sleeping', 999); c.now = 10;
+  c.remind('⏰ Submit the form');
+  assert.strictEqual(c.state, 'WakeUp', 'he wakes up for it');
+  c.remind('⏰ Call Mum');
+  assert.strictEqual(c.renderState().notice, '⏰ Submit the form  (+1)');
+  let now = 10;
+  run(dt => { now += dt; c.update(dt, now, far); }, 30);
+  assert.strictEqual(c.renderState().notice, '⏰ Submit the form  (+1)', 'still there 30 seconds later');
+  c.goTo('Idle', 5); c.onClicked();
+  assert.strictEqual(c.renderState().notice, '⏰ Call Mum', 'a click dismisses one');
+  assert.strictEqual(c.state, 'Idle', '…and does nothing else');
+  c.onClicked();
+  assert.strictEqual(c.renderState().notice, '');
+});
+
+test('while music plays he keeps dancing (with short pauses), and shows the song when hovered', () => {
+  const c = makeCat();
+  c.lastUse = 1e9; c.energy = 80;
+  c.goTo('Sitting', 10);
+  c.setMusic(true);
+  c.song = 'La Bachata — Manuel Turizo';
+  let now = 0, danceTime = 0;
+  run(dt => { now += dt; c.update(dt, now, far); if (c.state === 'Dance') danceTime += dt; }, 60);
+  assert.ok(danceTime > 15, `he kept dancing through the minute (${danceTime.toFixed(1)} s, with this test's short stand-in frames)`);
+  assert.strictEqual(c.renderState().song, '', 'no song tag while the mouse is elsewhere');
+  c.hovering = true;
+  assert.strictEqual(c.renderState().song, '🎵 La Bachata — Manuel Turizo', 'hovering over him shows the song');
+  c.setMusic(false);
+  assert.strictEqual(c.renderState().song, '', 'no music, no song tag');
+});
+
+test('at his resting spot he dances to music too (but not during a focus session or in quiet mode)', () => {
+  const c = makeCat();
+  c.restSide = 'right'; c.restAfter = 5; c.lastUse = 0; c.energy = 80;
+  c.setMusic(true);
+  let now = 10, danced = false;
+  run(dt => { now += dt; c.update(dt, now, far); if (c.state === 'Dance') danced = true; }, 90);
+  assert.ok(danced, 'he danced while resting');
+  const q = makeCat(); q.setQuiet(true); q.lastUse = 1e9; q.goTo('Sitting', 1); q.setMusic(true);
+  let n2 = 0, dq = false;
+  run(dt => { n2 += dt; q.update(dt, n2, far); if (q.state === 'Dance') dq = true; }, 30);
+  assert.ok(!dq, 'quiet mode: no dancing');
+});

@@ -401,6 +401,7 @@ async function musicPoll() {
     const playing = !!(st && st.ok && st.playing);
     cat.setMusic(playing);
     const song = playing && st.title ? `${st.title}${st.artist ? ' — ' + st.artist : ''}` : '';
+    cat.song = song;   // shown while the mouse is over Theo
     if (song && song !== musicSong && settings.nowPlaying !== false && !settings.quiet) { cat.showSong(song); musicShown = song; }
     if (song) musicSong = song;   // paused and resumed: the same song isn't announced again
   } catch (e) { logError('music', e); }
@@ -623,6 +624,7 @@ const handlers = {
   'media:state': () => media.state(),
   'media:control': action => { cat.noteUse(); return media.control(action); },
   'media:open': () => openSpotify(),
+  'media:open-web': () => openExternal('https://open.spotify.com/').then(() => ({ ok: true })),
   // ---- shared
   // ---- How to use Theo
   'help:done': () => {

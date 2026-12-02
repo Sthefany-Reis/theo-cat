@@ -17,9 +17,9 @@ time from the menu (**❓ How to use Theo…**).
 | Menu item | What it does |
 |---|---|
 | 💬 **Ask Theo…** | Theo's own chat: type a question and the answer appears right there (see below). |
-| 🎵 **Music…** | What's playing in the Spotify app, with Play/Pause, Previous, Next and Open Spotify. No login: it reads the Spotify app on this computer through Windows' media controls. Music keeps playing while you chat. While music plays, notes float up and Theo hops along; a new song gets a "now playing" bubble (both can be switched off in Settings). |
+| 🎵 **Music…** | What's playing in Spotify, the app or the website (open.spotify.com in Chrome, Edge, Firefox…), with Play/Pause, Previous, Next and buttons to open the app or the website. No login: it reads Windows' media controls. Windows only says which browser is playing, not which site, so while the app isn't playing, music from a browser is shown. Music keeps playing while you chat. While music plays, notes float up and Theo dances (most of the time, even at his resting spot; not during a focus session); hover the mouse over him to see the song's name, and a new song gets a "now playing" bubble (both can be switched off in Settings). |
 | ⏱ **Focus timer…** | A focus session (25 minutes by default): a small clock floats above Theo while he naps beside you; then wakes up, stretches and a Windows notification says it's break time (5 minutes). Pause, skip the break or stop any time; the card counts today's sessions. |
-| ⏰ **Reminders…** | “at 3pm submit the form”, “in 20 minutes take the washing out”, “tomorrow at 9 book the dentist” (or type “remind me …” in Ask Theo). When it’s due, Theo gets up, shows it in a bubble and a notification appears. Saved on this computer; ones missed while Theo wasn’t running arrive when he starts, marked as missed. |
+| ⏰ **Reminders…** | “at 3pm submit the form”, “in 20 minutes take the washing out”, “tomorrow at 9 book the dentist” (or type “remind me …” in Ask Theo). When it’s due, Theo gets up, a yellow tag with the reminder stays above him until you click him, and a notification appears. Saved on this computer; ones missed while Theo wasn’t running arrive when he starts, marked as missed. |
 | 🤫 **Quiet mode** | Theo calms right down: no chasing, zoomies, dancing, music notes, song names, toy play or break nudges (reminders still come). |
 | ⚙ **Settings…** | Everything in one place: size, coat, chase, toy, resting spot, Start with Windows, focus and break lengths, music reactions, your Gemini key and recent questions. Changes apply straight away. |
 | 🧶 **Toy** *(in Settings)* | His ball of yarn (on by default). He bats it about now and then; click it to flick it, or drag and throw it, and he'll chase it. Untick to put it away. |
@@ -101,7 +101,7 @@ button, and only after every test passes.
 - `art/` + `tools/make-sprites.js`: the drawings of Theo playing with his yarn and dancing, and of the
   yarn ball itself, and the tool that turns them into the toy and dance rows of each coat and
   `sprites/yarn.png` (`npx electron tools/make-sprites.js`)
-- `src/media.js`: reads and controls the Spotify app without a login
+- `src/media.js`: reads and controls Spotify (app or website) without a login
 - `src/gemini.js`: Ask Theo's chat: Gemini API requests, streaming, Stop, follow-ups, errors
 - `src/keystore.js`: the user's Gemini key, encrypted with Windows' protection (`safeStorage`)
 - `src/recent.js`, `src/usage.js`: Ask Theo's recent questions, and today's use (Google's day, reset at midnight Pacific)

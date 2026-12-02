@@ -161,19 +161,37 @@ function draw() {
   ctx.lineJoin = 'round';
   let tx0 = Infinity, tx1 = -Infinity, ty0 = Infinity, ty1 = -Infinity;   // where text was drawn
   // the focus timer's clock, in a small rounded tag just above his head
-  if (state.label) {
+  // Tags just above his head, stacked upwards: the focus clock, then a reminder waiting to be
+  // clicked away (a stronger colour so it's noticed).
+  const tags = [];
+  if (state.label) tags.push({ text: state.label, bg: '#fffaf4', ink: '#7a4a12', edge: 'rgba(122,74,18,0.35)' });
+  if (state.song) tags.push({ text: state.song, bg: '#eef2ff', ink: '#3b3f8a', edge: 'rgba(90,98,200,0.45)' });
+  if (state.notice) tags.push({ text: state.notice, bg: '#fff3c4', ink: '#6b3d00', edge: 'rgba(201,138,43,0.9)', hint: 'click Theo to dismiss' });
+  let below = null;   // the top of the tag drawn just before (canvas px)
+  for (const tag of tags) {
     const fs = Math.max(11, Math.round(15 * ps * 1.4));
     ctx.font = `600 ${fs}px "Segoe UI", system-ui, sans-serif`;
-    const tw = ctx.measureText(state.label).width, padX = fs * 0.55, h = fs * 1.5;
+    const tw = ctx.measureText(tag.text).width, padX = fs * 0.55, h = fs * (tag.hint ? 2.4 : 1.5);
+    let hw = 0;
+    if (tag.hint) { ctx.font = `${Math.round(fs * 0.72)}px "Segoe UI", system-ui, sans-serif`; hw = ctx.measureText(tag.hint).width; }
+    const bw = Math.max(tw, hw) + 2 * padX;
     const at = state.labelAt;   // his body (screen DIPs): centre the tag just above it
     const lx = at ? (at.x + at.w / 2 - origin.x) * d : left + w / 2;
-    const ly = at ? (at.y - origin.y) * d - h / 2 - 4 * d : top + Math.round((state.head - 4) * ps) - h / 2;
-    ctx.globalAlpha = 0.92;
-    ctx.fillStyle = '#fffaf4'; ctx.strokeStyle = 'rgba(122,74,18,0.35)'; ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.roundRect(lx - tw / 2 - padX, ly - h / 2, tw + 2 * padX, h, h / 2); ctx.fill(); ctx.stroke();
-    ctx.globalAlpha = 1; ctx.fillStyle = '#7a4a12';
-    ctx.fillText(state.label, lx, ly + 1);
-    tx0 = lx - tw / 2 - padX - 2; tx1 = lx + tw / 2 + padX + 2; ty0 = ly - h / 2 - 2; ty1 = ly + h / 2 + 2;
+    const bottom = below != null ? below - 4 * d : (at ? (at.y - origin.y) * d - 4 * d : top + Math.round((state.head - 4) * ps));
+    const ly = bottom - h / 2;
+    ctx.globalAlpha = 0.95;
+    ctx.fillStyle = tag.bg; ctx.strokeStyle = tag.edge; ctx.lineWidth = tag.hint ? 1.5 : 1;
+    ctx.beginPath(); ctx.roundRect(lx - bw / 2, ly - h / 2, bw, h, Math.min(h / 2, fs * 0.75)); ctx.fill(); ctx.stroke();
+    ctx.globalAlpha = 1; ctx.fillStyle = tag.ink;
+    ctx.font = `600 ${fs}px "Segoe UI", system-ui, sans-serif`;
+    if (tag.hint) {
+      ctx.fillText(tag.text, lx, ly - fs * 0.38);
+      ctx.font = `${Math.round(fs * 0.72)}px "Segoe UI", system-ui, sans-serif`;
+      ctx.globalAlpha = 0.75; ctx.fillText(tag.hint, lx, ly + fs * 0.55); ctx.globalAlpha = 1;
+    } else ctx.fillText(tag.text, lx, ly + 1);
+    tx0 = Math.min(tx0, lx - bw / 2 - 2); tx1 = Math.max(tx1, lx + bw / 2 + 2);
+    ty0 = Math.min(ty0, ly - h / 2 - 2); ty1 = Math.max(ty1, ly + h / 2 + 2);
+    below = ly - h / 2;
   }
   for (const q of state.particles) {
     if (q.alpha <= 0) continue;

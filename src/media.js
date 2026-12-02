@@ -1,9 +1,11 @@
 'use strict';
 // "What's playing in Spotify" without any login or developer setup.
 //
-// Windows: reads the Spotify app's session from the Windows media controls (the same system that
-// powers the volume-key media pop-up) and sends play/pause/next/previous to it. Works with Spotify
-// Free and Premium, because it acts like the keyboard media keys, not like Spotify's Web API.
+// Windows: reads Spotify from the Windows media controls (the same system that powers the
+// volume-key media pop-up) and sends play/pause/next/previous to it, like the keyboard media keys
+// (so Spotify Free and Premium both work, with no Web API). It looks at the Spotify app first, then
+// at a browser (Chrome, Edge, Firefox, …) for the Spotify website: Windows only says which browser
+// is playing, not which site, so while the app isn't playing, music from a browser is shown.
 // One small PowerShell helper stays open while it's being used, then exits after a minute idle.
 
 const { spawn } = require('child_process');
@@ -24,16 +26,29 @@ function Await($op, [Type]$t) { $task = $asTask.MakeGenericMethod($t).Invoke($nu
 $null = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime]
 $mgr = Await ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
 
-function Get-SpotifySession { $mgr.GetSessions() | Where-Object { $_.SourceAppUserModelId -match 'Spotify' } | Select-Object -First 1 }
+$browsers = @{ 'chrome' = 'Chrome'; 'msedge' = 'Edge'; 'firefox' = 'Firefox'; 'opera' = 'Opera'; 'brave' = 'Brave'; 'vivaldi' = 'Vivaldi' }
+function Get-Browser($s) { foreach ($k in $browsers.Keys) { if ($s.SourceAppUserModelId -match $k) { return $browsers[$k] } }; return $null }
+# The Spotify app first, then a browser (the Spotify website); whichever is playing wins.
+function Get-SpotifySession {
+  $all = @($mgr.GetSessions())
+  $app = @($all | Where-Object { $_.SourceAppUserModelId -match 'Spotify' })
+  $web = @($all | Where-Object { Get-Browser $_ })
+  $cands = @($app + $web | Where-Object { $_ })
+  $playing = $cands | Where-Object { $_.GetPlaybackInfo().PlaybackStatus.ToString() -eq 'Playing' } | Select-Object -First 1
+  if ($playing) { return $playing }
+  return $cands | Select-Object -First 1
+}
 
 function Get-State {
   $s = Get-SpotifySession
   $running = [bool](Get-Process -Name Spotify -ErrorAction SilentlyContinue)
   if (-not $s) { return @{ ok = $true; running = $running; active = $false } }
+  $browser = Get-Browser $s
   $p = Await ($s.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
   $info = $s.GetPlaybackInfo()
   return @{
     ok = $true; running = $true; active = [bool]$p.Title
+    source = $(if ($browser) { 'browser' } else { 'app' }); browser = [string]$browser
     playing = ($info.PlaybackStatus.ToString() -eq 'Playing')
     title = [string]$p.Title; artist = [string]$p.Artist; album = [string]$p.AlbumTitle
     canNext = [bool]$info.Controls.IsNextEnabled; canPrev = [bool]$info.Controls.IsPreviousEnabled
@@ -43,7 +58,7 @@ function Get-State {
 
 function Invoke-Control([string]$cmd) {
   $s = Get-SpotifySession
-  if (-not $s) { return @{ ok = $false; code = 'not-running'; message = 'Spotify isn''t open on this computer.' } }
+  if (-not $s) { return @{ ok = $false; code = 'not-running'; message = 'Spotify isn''t playing on this computer (app or website).' } }
   $op = switch ($cmd) {
     'toggle'   { $s.TryTogglePlayPauseAsync() }
     'play'     { $s.TryPlayAsync() }
@@ -55,7 +70,7 @@ function Invoke-Control([string]$cmd) {
   if ($null -eq $op) { return @{ ok = $false; code = 'error'; message = 'Unknown control.' } }
   $r = Await $op ([bool])
   if ($r) { return @{ ok = $true } }
-  return @{ ok = $false; code = 'refused'; message = 'Spotify didn''t accept that right now. Try it in the Spotify app.' }
+  return @{ ok = $false; code = 'refused'; message = 'Spotify didn''t accept that right now. Try it in Spotify itself.' }
 }
 
 while ($true) {
@@ -123,13 +138,13 @@ class WindowsMedia {
 // Test double: the end-to-end tests drive this instead of the real Spotify app.
 class FakeMedia {
   constructor() {
-    this.fake = { running: true, active: true, playing: false, title: 'La Bachata', artist: 'Manuel Turizo', album: '2000', canNext: true, canPrev: true, canToggle: true };
+    this.fake = { running: true, active: true, playing: false, title: 'La Bachata', artist: 'Manuel Turizo', album: '2000', canNext: true, canPrev: true, canToggle: true, source: 'app', browser: '' };
     this.calls = [];
   }
   async state() { return Object.assign({ ok: true }, this.fake); }
   async control(action) {
     this.calls.push(action);
-    if (!this.fake.running) return { ok: false, code: 'not-running', message: 'Spotify isn’t open on this computer.' };
+    if (!this.fake.running) return { ok: false, code: 'not-running', message: 'Spotify isn’t playing on this computer (app or website).' };
     if (action === 'toggle') this.fake.playing = !this.fake.playing;
     if (action === 'next') this.fake.title = 'Next Song';
     return { ok: true };
