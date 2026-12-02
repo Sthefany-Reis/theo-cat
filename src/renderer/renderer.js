@@ -88,7 +88,13 @@ function drawFrame(p, row, col, flip, x, y, w, h, alpha) {
   ctx.globalAlpha = 1;
 }
 
-// Theo's toy: a ball of yarn, drawn so it visibly rolls (the wrap lines turn with it).
+// Theo's toy: the ball of yarn from sprites/yarn.png (4 views; 96 px each, ball 72 px across,
+// centred). As it rolls it turns through the 4 views. If the picture can't load, a simple drawn
+// ball stands in.
+const YARN = { img: new Image(), ready: false, frame: 96, d: 72 };
+YARN.img.onload = () => { YARN.ready = true; schedule(); };
+YARN.img.src = '../../sprites/yarn.png';
+
 let lastToyBox = null;
 function drawToy(t, d) {
   const cx = (t.x - origin.x) * d, cy = (t.y - origin.y) * d, r = t.r * d;
@@ -98,6 +104,16 @@ function drawToy(t, d) {
   // soft shadow on the taskbar edge
   ctx.fillStyle = 'rgba(0,0,0,0.18)';
   ctx.beginPath(); ctx.ellipse(0, r * 0.98, r * 0.85, r * 0.18, 0, 0, Math.PI * 2); ctx.fill();
+  if (YARN.ready) {
+    const view = ((Math.floor(t.angle / 0.8) % 4) + 4) % 4;   // a new view every ~45° of rolling
+    const size = YARN.frame * (2 * r / YARN.d);
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(YARN.img, view * YARN.frame, 0, YARN.frame, YARN.frame, -size / 2, -size / 2, size, size);
+    ctx.restore();
+    const m = size / 2 + 6;
+    lastToyBox = { x: cx - m, y: cy - m, w: 2 * m, h: 2 * m };
+    return;
+  }
   ctx.rotate(t.angle);
   const g = ctx.createRadialGradient(-r * 0.35, -r * 0.35, r * 0.1, 0, 0, r);
   g.addColorStop(0, '#ff9db5'); g.addColorStop(1, '#d9466f');
@@ -143,6 +159,7 @@ function draw() {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round';
+  let tx0 = Infinity, tx1 = -Infinity, ty0 = Infinity, ty1 = -Infinity;   // where text was drawn
   for (const q of state.particles) {
     if (q.alpha <= 0) continue;
     const em = q.size * ps;
@@ -157,11 +174,19 @@ function draw() {
     ctx.strokeText(q.text, fx, fy);
     ctx.fillStyle = q.color;
     ctx.fillText(q.text, fx, fy);
+    const half = ctx.measureText(q.text).width / 2 + ctx.lineWidth + 2;   // long text (a song name) is wider than Theo
+    tx0 = Math.min(tx0, fx - half); tx1 = Math.max(tx1, fx + half);
+    ty0 = Math.min(ty0, fy - em); ty1 = Math.max(ty1, fy + em);
   }
   ctx.globalAlpha = 1;
 
   const m = Math.round(40 * ps) + 4;
   lastBox = { x: left - m, y: top - m, w: w + 2 * m, h: Math.round((fh + state.head) * ps) + 2 * m };
+  if (tx0 < tx1) {   // make sure next frame clears all the text too
+    const x0 = Math.min(lastBox.x, Math.floor(tx0)), y0 = Math.min(lastBox.y, Math.floor(ty0));
+    const x1 = Math.max(lastBox.x + lastBox.w, Math.ceil(tx1)), y1 = Math.max(lastBox.y + lastBox.h, Math.ceil(ty1));
+    lastBox = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  }
 }
 
 // Clicks only reach this page while the cursor is over the cat or his toy (click-through otherwise).

@@ -66,6 +66,8 @@ function loadSheet(jsonPath) {
     };
   }
 
+  // where the drawn yarn ball is in each "play with the toy" frame: [dx from centre, dy from feet, radius]
+  s.toyBall = root.toyBall || null;
   measureBounds(s, px, width);
   detectPixelArt(s, px, width);
   return s;

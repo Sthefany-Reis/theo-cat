@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'">
+  <title>Focus timer</title>
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body class="card-window">
+  <div class="card" id="card">
+    <div class="head">
+      <h1>Focus timer</h1>
+      <span class="sub" id="phase" data-t="phase">Ready</span>
+      <button class="icon" id="close" title="Close (Esc). The timer keeps going." aria-label="Close">&times;</button>
+    </div>
+    <div class="body focus-body">
+      <div class="clock" id="clock" data-t="clock">25:00</div>
+      <div class="bar-track" aria-hidden="true"><div class="bar-fill" id="fill" data-t="fill"></div></div>
+      <div class="focus-note" id="note" data-t="note">Theo naps beside you while you focus, and wakes you for a break.</div>
+      <div class="ctl focus-ctl">
+        <button class="b primary" id="start" data-t="start">Start focus</button>
+        <button class="b hide" id="pause" data-t="pause">Pause</button>
+        <button class="b hide" id="resume" data-t="resume">Resume</button>
+        <button class="b hide" id="skip" data-t="skip-break">Skip break</button>
+        <button class="b hide" id="stop" data-t="stop">Stop</button>
+      </div>
+    </div>
+    <div class="foot">
+      <span class="grow" id="lengths" data-t="lengths">25 min focus · 5 min break</span>
+      <button class="b sm" id="change" data-t="change">Change…</button>
+    </div>
+  </div>
+  <script src="focus.js"></script>
+</body>
+</html>

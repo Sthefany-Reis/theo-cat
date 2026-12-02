@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'">
+  <title>Theo’s settings</title>
+  <link rel="stylesheet" href="ui.css">
+</head>
+<body class="help-window settings-window">
+  <div class="help">
+    <div class="help-head">
+      <div class="title"><span aria-hidden="true">&#x2699;&#xFE0F;</span> Theo’s settings</div>
+      <button class="icon" id="close" data-t="close" title="Close (Esc). Changes are saved straight away." aria-label="Close">&times;</button>
+    </div>
+
+    <div class="help-body" data-t="settings">
+      <section id="theo">
+        <h2><span aria-hidden="true">&#x1F431;</span> Theo</h2>
+        <div class="field"><span>Size</span><select id="size" data-t="size"></select></div>
+        <div class="field"><span>Coat</span><select id="coat" data-t="coat"></select></div>
+        <label class="field check"><span>Chase my cursor</span><input type="checkbox" id="chase" data-t="chase"></label>
+        <label class="field check"><span>His toy (ball of yarn)</span><input type="checkbox" id="toy" data-t="toy"></label>
+        <div class="field"><span>Resting spot <small class="muted">(after 2 minutes unused)</small></span>
+          <select id="restSide" data-t="restSide">
+            <option value="right">Right side</option><option value="left">Left side</option><option value="off">Anywhere</option>
+          </select></div>
+        <label class="field check"><span>Start with Windows</span><input type="checkbox" id="startWithWindows" data-t="startWithWindows"></label>
+        <div class="field"><span>Your own coats</span><button class="b sm" id="coats" data-t="open-coats">Open coats folder…</button></div>
+      </section>
+
+      <section id="focus">
+        <h2><span aria-hidden="true">&#x23F1;&#xFE0F;</span> Focus timer</h2>
+        <div class="field"><span>Focus for</span><select id="focusMinutes" data-t="focusMinutes"></select></div>
+        <div class="field"><span>Then a break of</span><select id="breakMinutes" data-t="breakMinutes"></select></div>
+        <div class="field"><span class="muted">Theo naps beside you while you focus.</span><button class="b sm" id="openFocus" data-t="open-focus">Open the timer…</button></div>
+      </section>
+
+      <section id="music">
+        <h2><span aria-hidden="true">&#x1F3B5;</span> Music</h2>
+        <label class="field check"><span>React to music <small class="muted">(notes and little hops while Spotify plays)</small></span><input type="checkbox" id="musicReacts" data-t="musicReacts"></label>
+        <label class="field check"><span>Show the song name when it changes</span><input type="checkbox" id="nowPlaying" data-t="nowPlaying"></label>
+      </section>
+
+      <section id="ask">
+        <h2><span aria-hidden="true">&#x1F4AC;</span> Ask Theo</h2>
+        <div class="field"><span>Your Gemini API key</span><strong id="keyState" data-t="key-state">…</strong></div>
+        <div class="field"><span class="muted">Add, change or remove it from Ask Theo (⚙ there).</span><button class="b sm" id="openAsk" data-t="open-ask">Open Ask Theo…</button></div>
+        <div class="field"><span>Recent questions <small class="muted" id="recentCount" data-t="recent-count"></small></span><button class="b sm" id="clearRecent" data-t="clear-recent">Clear</button></div>
+      </section>
+
+      <section>
+        <h2><span aria-hidden="true">&#x2753;</span> Help</h2>
+        <div class="field"><span>Theo <span id="version" data-t="version"></span></span><button class="b sm" id="openHelp" data-t="open-help">How to use Theo…</button></div>
+      </section>
+      <div class="msg hide" id="msg" data-t="msg" role="status"></div>
+    </div>
+  </div>
+  <script src="settings.js"></script>
+</body>
+</html>

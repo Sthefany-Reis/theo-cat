@@ -57,6 +57,16 @@ async function launch(extraEnv = {}) {
 }
 const main = (app, fn, arg) => app.evaluate(fn, arg);
 const menu = (app, labels) => main(app, (_e, l) => global.__theo.clickMenu(l), labels);
+// A picture of the desktop around Theo and his toy (from his overlay window).
+async function catShot(app, name) {
+  const g = await main(app, ({ screen }) => {
+    const c = global.__theo.cat, t = global.__theo.toy, b = c.windowBox(), a = screen.getPrimaryDisplay().workArea;
+    const x0 = Math.min(b.x, t.x - 30), x1 = Math.max(b.x + b.w, t.x + 30);
+    return { x: Math.max(0, Math.round(x0 - a.x - 20)), y: Math.max(0, Math.round(b.y - a.y - 10)), w: Math.round(x1 - x0 + 40), h: Math.round(b.h + 20) };
+  });
+  const ov = app.windows().find(w => w.url().includes('renderer'));
+  if (ov) await ov.screenshot({ path: path.join(OUT, name + '.png'), clip: { x: g.x, y: g.y, width: g.w, height: g.h } }).catch(() => {});
+}
 const shot = (page, name) => page.screenshot({ path: path.join(OUT, name + '.png') }).catch(() => {});
 
 async function win(app, file, selector) {
@@ -145,6 +155,8 @@ async function petFlow() {
   check((await main(app, () => global.__theo.settings().restSide)) === 'right', 'he rests on the right side by default');
   await menu(app, ['Resting spot', 'Left side']);
   check((await main(app, () => global.__theo.cat.restSide)) === 'left' && (await main(app, () => global.__theo.settings().restSide)) === 'left', 'Resting spot → Left side');
+  // (toy put away here: bringing it along to his spot is checked in the unit tests)
+  await main(app, () => global.__theo.applySetting('toy', false));
   await main(app, () => { const c = global.__theo.cat; c.restAfter = 0.5; c.lastUse = -1e6; c.goTo('Idle', 0); });
   await checkWait(async () => {
     const r = await main(app, () => { const c = global.__theo.cat; return { x: c.x, rx: c.restX(), s: c.state }; });
@@ -152,6 +164,7 @@ async function petFlow() {
   }, 'when not in use, he goes to the left side and rests there', 40000);
   await menu(app, ['Call Theo here']);
   check(!(await main(app, () => global.__theo.cat.isResting())), 'using him again (here: Call Theo here) ends the resting');
+  await main(app, () => global.__theo.applySetting('toy', true));
   await main(app, () => { global.__theo.cat.restAfter = 120; });
   await menu(app, ['Resting spot', 'Right side']);
 
@@ -183,6 +196,112 @@ async function musicFlow() {
   await shot(mp, '02-music');
   await main(app, () => { global.__theo.media.fake.running = false; });
   await checkWait(async () => (await mp.textContent('[data-t=track]')) === 'Spotify isn’t open', 'Spotify closed: explained, the card keeps working');
+  await app.close();
+}
+
+async function extrasFlow() {
+  console.log('\n4. Focus timer, music, settings and the app icon');
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  check(fs.existsSync(path.join(ROOT, 'build', 'icon.png')) && pkg.build.files.includes('build/icon.png') && pkg.build.win.icon === 'build/icon.png',
+    'Theo’s face is the app icon (installer, app and every window)');
+  const app = await launch();
+  const labels = await main(app, () => global.__theo.menuLabels());
+  check(labels.includes('⏱ Focus timer…') && labels.includes('⚙ Settings…'), 'the menu has Focus timer and Settings');
+
+  // ---- focus timer
+  await main(app, () => global.__theo.applySetting('restSide', 'off'));   // nap right where he is (quicker to check)
+  await menu(app, ['Focus timer']);
+  const fp = await win(app, 'focus.html', '[data-t=clock]');
+  check((await fp.textContent('[data-t=clock]')) === '25:00' && /25 min focus · 5 min break/.test(await fp.textContent('[data-t=lengths]')), 'the focus card shows 25 minutes of focus, then a 5-minute break');
+  await fp.click('[data-t=start]');
+  await checkWait(async () => (await main(app, () => global.__theo.focus.phase)) === 'focus' && /24:5\d|25:00/.test(await fp.textContent('[data-t=clock]')), 'Start focus: the clock counts down');
+  check(await main(app, () => global.__theo.cat.focusing), 'Theo settles down while you focus');
+  check((await main(app, () => global.__theo.menuLabels())).some(l => /Focus timer \(focusing\)/.test(l)), 'the menu shows a focus session is running');
+  await checkWait(async () => ['LieDown', 'Sleeping'].includes(await main(app, () => global.__theo.cat.state)), '…and naps beside you', 20000);
+  await fp.click('[data-t=pause]');
+  const held = await fp.textContent('[data-t=clock]');
+  await sleep(1500);
+  check((await fp.textContent('[data-t=clock]')) === held && /paused/i.test(await fp.textContent('[data-t=phase]')), 'Pause holds the clock');
+  await fp.click('[data-t=resume]');
+  // the focus session ends (moved forward for the test): break time
+  await main(app, () => { const f = global.__theo.focus; f.endsAt = Date.now() - 1; global.__theo.focusTick(); });
+  check((await main(app, () => global.__theo.focus.phase)) === 'break', 'when focus time is up, the break starts by itself');
+  check((await main(app, () => global.__theo.notices.at(-1).title)) === 'Time for a break! 🐾', '…with a Windows notification');
+  check(!(await main(app, () => global.__theo.cat.focusing)) && ['WakeUp', 'Stretch', 'Idle'].includes(await main(app, () => global.__theo.cat.state)), '…and Theo wakes up and stretches');
+  await checkWait(async () => /Break/.test(await fp.textContent('[data-t=phase]')) && /4:5\d|5:00/.test(await fp.textContent('[data-t=clock]')), 'the card counts down the 5-minute break');
+  await shot(fp, '07-focus-break');
+  await main(app, () => { const f = global.__theo.focus; f.endsAt = Date.now() - 1; global.__theo.focusTick(); });
+  check((await main(app, () => global.__theo.notices.at(-1).title)) === 'Break’s over', 'when the break ends, a notification asks about another round');
+  await checkWait(async () => /Start another round/.test(await fp.textContent('[data-t=start]')) && /1 focus session done today/.test(await fp.textContent('[data-t=note]')), '…the card offers another round and counts today’s sessions');
+  await fp.click('[data-t=start]');
+  await fp.click('[data-t=stop]');
+  await checkWait(async () => (await main(app, () => global.__theo.focus.phase)) === 'idle' && !(await main(app, () => global.__theo.cat.focusing)), 'Stop ends the session and Theo is free again');
+  await main(app, () => global.__theo.applySetting('restSide', 'right'));
+
+  // ---- his new drawings: playing with the yarn, and dancing
+  for (const coat of ['Theo-Clear.json', 'Classic-Theo.json']) {
+    await main(app, (_e, c) => global.__theo.applySetting('coat', c), coat);
+    check(await main(app, () => ['toyA', 'toyB', 'danceA', 'danceB'].every(n => global.__theo.cat.sheet.anims[n] && global.__theo.cat.sheet.anims[n].name === n) && global.__theo.cat.sheet.toyBall.toyA.every(Boolean)),
+      `${coat.replace('.json', '').replace('-', ' ')} has the new toy and dance animations`);
+  }
+  await main(app, () => { const c = global.__theo.cat, t = global.__theo.toy; c.lastUse = 1e12; c.energy = 95; t.place(c.x + 220 * c.scale); c.toyBats = 1; c.goTo('ToyChase'); });
+  await checkWait(async () => main(app, () => global.__theo.cat.state === 'ToyPlay' && global.__theo.toy.hidden && global.__theo.cat.renderState().toy === null),
+    'reaching his toy, he plays with it in his own drawings (the real ball steps aside)', 8000);
+  await catShot(app, '01b-toy-play-drawn');
+  await checkWait(async () => main(app, () => global.__theo.cat.state !== 'ToyPlay' && !global.__theo.toy.hidden && !!global.__theo.cat.renderState().toy),
+    '…and afterwards the real ball is back', 8000);
+  await sleep(1200);
+  await catShot(app, '01c-toy-real-ball');
+  await main(app, () => { const c = global.__theo.cat; c.lastUse = -1e6; c.restAfter = 120; c.lastUse = global.__theo.cat.now; c.goTo('Sitting', 30); });
+
+  // ---- Theo reacts to music
+  await main(app, () => { const f = global.__theo.media.fake; f.running = true; f.active = true; f.playing = true; f.title = 'La Bachata'; f.artist = 'Manuel Turizo'; });
+  await checkWait(async () => main(app, () => global.__theo.cat.music), 'while Spotify plays, Theo notices the music');
+  check(['Dance', 'Sitting', 'Idle'].includes(await main(app, () => global.__theo.cat.state)) && (await main(app, () => global.__theo.cat.state)) === 'Dance', 'when the music starts, he dances');
+  await checkWait(async () => (await main(app, () => global.__theo.cat.player.anim.name)) === 'danceB' || (await main(app, () => global.__theo.cat.state)) !== 'Dance', '…through his dance moves', 6000);
+  await checkWait(async () => (await main(app, () => global.__theo.cat.particles.map(p => p.text))).some(t => t === '♪' || t === '♫'), '…music notes float up', 8000);
+  check((await main(app, () => global.__theo.cat.particles.map(p => p.text))).includes('🎵 La Bachata — Manuel Turizo')
+    || (await main(app, () => global.__theo.musicSongShown())) === 'La Bachata — Manuel Turizo', '…and a “now playing” bubble shows the song');
+  await main(app, () => { const f = global.__theo.media.fake; f.title = 'Next Song'; f.artist = 'Someone'; });
+  await checkWait(async () => (await main(app, () => global.__theo.musicSongShown())) === 'Next Song — Someone', 'a new song gets its own bubble');
+  await main(app, () => { global.__theo.media.fake.playing = false; });
+  await checkWait(async () => !(await main(app, () => global.__theo.cat.music)), 'when the music stops, so do the notes');
+
+  // ---- settings, all in one place
+  await menu(app, ['Settings']);
+  const sp = await win(app, 'settings.html', '[data-t=size]');
+  check(await sp.isVisible('[data-t=size]'), 'the Settings window opens');
+  const sText = await sp.textContent('[data-t=settings]');
+  check(['Size', 'Coat', 'Chase my cursor', 'toy', 'Resting spot', 'Start with Windows', 'Focus for', 'React to music', 'song name', 'Gemini API key', 'Recent questions', 'How to use Theo'].every(t => sText.includes(t)),
+    'Settings has everything in one place: Theo, focus timer, music, Ask Theo, help');
+  await sp.selectOption('[data-t=size]', 'Large');
+  await checkWait(async () => (await main(app, () => global.__theo.settings().size)) === 'Large' && (await main(app, () => global.__theo.cat.scale)) === 0.8, 'changing Size takes effect straight away');
+  await sp.selectOption('[data-t=size]', 'Medium');
+  await sp.selectOption('[data-t=focusMinutes]', '45');
+  await sp.selectOption('[data-t=breakMinutes]', '10');
+  await checkWait(async () => /45 min focus · 10 min break/.test(await fp.textContent('[data-t=lengths]')), 'focus and break lengths change (and the focus card follows)');
+  await sp.uncheck('[data-t=toy]');
+  await checkWait(async () => !(await main(app, () => global.__theo.toy.enabled)) && (await main(app, () => global.__theo.settings().toy)) === false, 'the toy can be switched off here');
+  await sp.check('[data-t=toy]');
+  await sp.selectOption('[data-t=restSide]', 'left');
+  await checkWait(async () => (await main(app, () => global.__theo.cat.restSide)) === 'left', 'Resting spot changes here');
+  await sp.check('[data-t=startWithWindows]');
+  await checkWait(async () => (await main(app, () => global.__theo.handlers['settings:get']().values.startWithWindows)) === true, 'Start with Windows can be switched on here');
+  await sp.uncheck('[data-t=startWithWindows]');
+  await sp.uncheck('[data-t=musicReacts]');
+  await checkWait(async () => (await main(app, () => global.__theo.settings().musicReacts)) === false && await sp.isDisabled('[data-t=nowPlaying]'), '“React to music” can be switched off (and the song option with it)');
+  await main(app, () => { global.__theo.media.fake.playing = true; });
+  await sleep(1200);
+  check(!(await main(app, () => global.__theo.cat.music)), '…then Theo ignores the music');
+  await sp.check('[data-t=musicReacts]');
+  const menuNow = await main(app, () => global.__theo.menuLabels());
+  check(menuNow.includes('Coat') && (await main(app, () => global.__theo.settings().restSide)) === 'left', 'the menu and Settings share the same settings');
+  check(/Not added yet/.test(await sp.textContent('[data-t=key-state]')), 'Settings shows whether your Gemini key is added');
+  await sp.click('[data-t=open-ask]');
+  await checkWait(async () => main(app, () => !!global.__theo.chatWin()), '“Open Ask Theo” opens the chat');
+  await shot(sp, '08-settings');
+  await main(app, () => global.__theo.applySetting('restSide', 'right'));
+  await main(app, () => { global.__theo.applySetting('focusMinutes', 25); global.__theo.applySetting('breakMinutes', 5); });
   await app.close();
 }
 
@@ -248,6 +367,10 @@ async function chatFlow() {
   check((await main(app, ({ BrowserWindow }) => BrowserWindow.getAllWindows().length)) === nWindows && (await main(app, () => global.__theo.opened.length)) === 1,
     '…no new window opens, nothing opens in the browser');
   check(!(await main(app, () => global.__theo.cat.thinking)), 'Theo stops thinking when the answer is done');
+  await checkWait(async () => /1 question today · free limit resets at/.test(await cp.textContent('[data-t=usage]')), 'a gentle note shows today’s questions and when the free limit resets');
+  await cp.click('[data-t=see-limits]');
+  await checkWait(async () => (await main(app, () => global.__theo.opened.at(-1))) === 'https://aistudio.google.com/rate-limit?timeRange=last-28-days', '“See my limits” opens your exact limits in Google AI Studio');
+  await main(app, () => { global.__theo.opened.length = 1; });
   const req1 = mock.state.requests.at(-1).body;
   check(req1.model === 'gemini-4-hydrogen' && req1.stream === true && req1.input === 'Explain C++ pointers as if I’m ten.' && !req1.previous_interaction_id,
     'sent to Gemini 4 Hydrogen (free tier), streamed');
@@ -294,6 +417,7 @@ async function chatFlow() {
     await cp.press('[data-t=input]', 'Enter');
     await checkWait(async () => re.test(await cp.textContent('[data-t=banner]')) && await cp.isVisible('[data-t=banner]'), `${label}: explained clearly`);
     check((await cp.inputValue('[data-t=input]')) === 'Which deadline is first?', '…and your question is put back in the box');
+    if (mode === 'rate') await checkWait(async () => /Today’s free limit is used up/.test(await cp.textContent('[data-t=usage]')), '…and the note says today’s free limit is used up');
   }
   mock.state.mode = 'ok';
   mock.state.reply = 'The Arm one, on 5 December.';
@@ -348,7 +472,7 @@ async function chatFlow() {
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
   const t0 = Date.now();
-  for (const flow of [petFlow, musicFlow, chatFlow]) {
+  for (const flow of [petFlow, musicFlow, extrasFlow, chatFlow]) {
     try { await flow(); }
     catch (e) {
       failed++;

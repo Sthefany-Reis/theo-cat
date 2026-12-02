@@ -59,6 +59,9 @@ class Cat {
     // the toy (set by main.js) and how keen he is on it right now
     this.toy = null; this.toyBats = 0; this.toyCooldown = 0; this.toyHome = false;
     this.lastSleepClick = -10;   // a second click soon after this one wakes him (double-click)
+    this.focusing = false;       // a focus session is running: he naps beside you until the break
+    this.music = false; this.noteT = 0;   // music is playing: notes float up and he dances / hops along
+    this.toyStage = ''; this.danceLeft = 0;   // the drawn "play with the toy" and "dance" animations
     // resting spot: after restAfter seconds without being used, he settles on one side of the main screen
     this.restSide = 'right'; this.restAfter = 120; this.restArea = null; this.lastUse = 0;
   }
@@ -95,6 +98,7 @@ class Cat {
     this.readInput(dt, now, cursor);
     this.think(dt, now);
     this.thinkingTick(dt);
+    this.musicTick(dt);
     this.physics(dt);
     this.player.update(dt * 1000);
     if (this.fade < 1) this.fade = Math.min(1, this.fade + dt / FADE_TIME);
@@ -104,7 +108,7 @@ class Cat {
 
   isBusy() { // moving or animating fast -> main loop runs at ~60 fps, else ~25 fps
     return Math.abs(this.vx) > 1 || this.fade < 1 || this.mouseDown ||
-      ['Airborne', 'Dragged', 'Chase', 'Crouch', 'Land', 'ToyChase'].includes(this.state) ||
+      ['Airborne', 'Dragged', 'Chase', 'Crouch', 'Land', 'ToyChase', 'ToyPlay', 'Dance'].includes(this.state) ||
       (this.toy && this.toy.enabled && (this.toy.held || this.toy.speed > 1));
   }
 
@@ -216,6 +220,20 @@ class Cat {
         this.thinkToy(now);
         break;
 
+      case 'ToyPlay':
+        this.targetVx = 0;
+        if (this.player.done) this.toyPlayNext();
+        break;
+
+      case 'Dance':
+        this.targetVx = 0;
+        if (this.player.done) {
+          if (this.player.anim.name === 'danceA') this.setAnim('danceB');
+          else if (--this.danceLeft > 0 && this.music) this.setAnim('danceA');
+          else this.goTo('Sitting', rand(2, 5));
+        }
+        break;
+
       case 'LieDown':
         this.targetVx = 0;
         if (this.player.done) this.goTo('Sleeping', rand(30, 90) * (isNight() ? 2.5 : 1));
@@ -226,7 +244,7 @@ class Cat {
         this.zTimer -= dt;
         if (this.zTimer <= 0) { this.zTimer = 1.6; this.spawnZ(); }
         if (this.hoverT > 0.6) { this.heartTimer -= dt; if (this.heartTimer <= 0) { this.heartTimer = 0.9; this.spawnHeart(); } }
-        if (this.stateT > this.stateDur && this.energy > 60) this.goTo('WakeUp');
+        if (this.stateT > this.stateDur && this.energy > 60 && !this.focusing) this.goTo('WakeUp');
         break;
 
       case 'WakeUp':
@@ -300,6 +318,7 @@ class Cat {
       5 * e,                                           // 6 hop
       cursorNearby ? 12 * e : 0,                       // 7 hunt the cursor
       toyNear ? 24 * e : 0,                            // 8 play with the toy
+      this.music ? 20 * (0.4 + e) : 0,                 // 9 hop along to the music
     ];
     switch (weightedPick(w)) {
       case 0: this.startWander(false); break;
@@ -309,6 +328,7 @@ class Cat {
       case 4: this.goTo('LieDown'); break;
       case 5: this.goTo('Stretch'); break;
       case 6: this.jumpVx = this.facing * rand(60, 200) * this.scale; this.jumpH = rand(70, 150) * this.scale; this.goTo('Crouch'); break;
+      case 9: if (!this.startDance()) { this.jumpVx = 0; this.jumpH = rand(35, 75) * this.scale; this.spawnNote(); this.goTo('Crouch'); } break;
       case 8: this.toyHome = false; this.toyBats = 2 + Math.floor(Math.random() * 3); this.goTo('ToyChase'); break;
       default: this.startChase(now); break;
     }
@@ -330,6 +350,7 @@ class Cat {
     const reach = 46 * sc + toy.r;
     if (adx <= reach && toy.speed < 220 * sc && toy.y > this.y - 120 * sc) {
       this.targetVx = 0;
+      if (!this.toyHome && this.canDraw('toyA') && this.sheet.toyBall) { this.startToyPlay(dir); return; }
       if (this.toyHome && this.restArea) {
         const home = this.restX() - toy.x, hd = home > 0 ? 1 : -1;
         this.face(hd);
@@ -349,12 +370,70 @@ class Cat {
     this.animForSpeed();
   }
 
+  // His own drawings of playing with the yarn: the real ball steps aside and the drawn one takes
+  // over in exactly the same place. He crouches, reaches, bats and leaps; then he either sends the
+  // real ball rolling from where the drawn one flew to, or lands past it, hugs it and rolls about.
+  canDraw(name) { return !!(this.sheet && this.sheet.anims[name] && this.sheet.anims[name].name === name); }
+  drawnBall(name, i) {
+    const b = this.sheet.toyBall && this.sheet.toyBall[name] && this.sheet.toyBall[name][i];
+    return b ? { x: this.x + this.facing * b[0] * this.scale } : null;
+  }
+  startToyPlay(dir) {
+    const toy = this.toy, first = this.sheet.toyBall.toyA[0];
+    this.face(dir);
+    // stand so the drawn ball sits exactly where the real one is
+    this.x = Math.max(this.minX, Math.min(this.maxX, toy.x - this.facing * first[0] * this.scale));
+    this.vx = 0;
+    toy.hidden = true; toy.vx = toy.vy = 0;
+    this.goTo('ToyPlay');
+    this.toyStage = 'A';
+    this.setAnim('toyA');
+  }
+  toyPlayNext() {
+    const toy = this.toy, sc = this.scale;
+    if (this.toyStage === 'A' && this.canDraw('toyB') && Math.random() < 0.45) {   // pounce and cuddle it
+      this.toyStage = 'B';
+      this.setAnim('toyB');
+      return;
+    }
+    if (this.toyStage === 'A') {                // bat it away: the real ball rolls on from where the drawn one was
+      this.releaseToy('toyA', 3);
+      toy.kick(this.facing * rand(300, 640) * sc, -rand(60, 260) * sc);
+      this.toyBats--;
+      this.toyCooldown = this.now + 2;
+      if (this.toyBats > 0) this.goTo('ToyChase'); else this.goTo('Idle', rand(1, 2));
+      return;
+    }
+    this.releaseToy('toyB', 3);                 // cuddled: he keeps it beside him for a bit
+    this.toyBats = 0;
+    this.goTo('Sitting', rand(2, 4));
+  }
+  // The real ball comes back where the drawn one is (also if he's interrupted, e.g. picked up).
+  releaseToy(name, frame) {
+    const toy = this.toy;
+    if (!toy || !toy.hidden) return;
+    const b = this.drawnBall(name || (this.toyStage === 'B' ? 'toyB' : 'toyA'), frame != null ? frame : this.player.index);
+    toy.hidden = false;
+    toy.place(b ? b.x : this.x + this.facing * 60 * this.scale);
+    this.toyStage = '';
+  }
+
+  // His dance drawings: sway, bow, wave, stand up, hop, swish his tail, wiggle, content.
+  startDance() {
+    if (!this.canDraw('danceA')) return false;
+    this.danceLeft = 1 + Math.floor(Math.random() * 2);
+    this.goTo('Dance');
+    return true;
+  }
+
   // ------------------------------------------------------------ resting spot
   noteUse(now = this.now) { this.lastUse = now; }
   isResting(now = this.now) {
+    if (this.focusing) return true;
     return this.restSide !== 'off' && !!this.restArea && now - this.lastUse > this.restAfter;
   }
   restX() {
+    if (this.restSide === 'off' || !this.restArea) return this.x;   // no resting spot: right where he is
     const a = this.restArea, m = 70 * this.scale;
     const x = this.restSide === 'left' ? a.x + m : a.x + a.width - m;
     return Math.max(this.minX, Math.min(this.maxX, x));
@@ -362,7 +441,7 @@ class Cat {
   // Not in use: go to the resting spot, then mostly nap or sit there (facing into the screen).
   restNext() {
     const rx = this.restX(), sc = this.scale, toy = this.toy;
-    const toyFree = toy && toy.enabled && !toy.held && this.energy > 15;
+    const toyFree = toy && toy.enabled && !toy.held && this.energy > 15 && !this.focusing;
     if (toyFree && Math.abs(toy.x - rx) > 220 * sc) {               // bring the toy home first
       this.toyHome = true; this.toyBats = 8; this.goTo('ToyChase'); return;
     }
@@ -373,8 +452,9 @@ class Cat {
     }
     this.face(this.restSide === 'left' ? 1 : -1);
     const r = Math.random();
+    if (this.music && !this.focusing && r < 0.3 && this.startDance()) return;                          // a little dance
     if (toyFree && r < 0.2) { this.toyHome = true; this.toyBats = 1; this.goTo('ToyChase'); return; }   // a lazy pat
-    if (r < 0.65) this.goTo('LieDown');
+    if (this.focusing || r < 0.65) this.goTo('LieDown');                   // focus time: a proper nap
     else if (r < 0.92) this.goTo('SitDown');
     else this.goTo('Stretch');
   }
@@ -447,11 +527,14 @@ class Cat {
   // ------------------------------------------------------------ state entry + animation helpers
   goTo(s, dur = 0) {
     const prev = this.state;
+    if (prev === 'ToyPlay' && s !== 'ToyPlay') this.releaseToy();   // never leave the real ball hidden
     this.state = s; this.stateT = 0; this.stateDur = dur;
     switch (s) {
       case 'Idle': this.setAnim('idle'); break;
       case 'Walk': this.setAnim('walk'); break;
       case 'ToyChase': this.chaseUntil = 0; this.animForSpeed(); break;
+      case 'ToyPlay': this.chaseUntil = 0; break;   // the animation is chosen by startToyPlay
+      case 'Dance': this.chaseUntil = 0; this.setAnim('danceA'); break;
       case 'Run': this.setAnim('run'); break;
       case 'SitDown': this.setAnim('sit'); break;
       case 'Sitting': this.holdFrame('sit', 3); break;
@@ -620,6 +703,40 @@ class Cat {
   }
   nap() { this.noteUse(); if (this.state !== 'Sleeping' && this.state !== 'LieDown') { this.chaseUntil = 0; this.goTo('LieDown'); } }
 
+  // ------------------------------------------------------------ focus timer + music
+  // A focus session starts: he settles down for a nap (at his resting spot) until the break.
+  startFocus() { this.focusing = true; this.chaseUntil = 0; if (!['Sleeping', 'LieDown'].includes(this.state) && !['Airborne', 'Dragged'].includes(this.state)) this.goTo('Idle', 0.2); }
+  // The break: he wakes up, stretches and lets you know ("!").
+  breakTime() {
+    this.focusing = false;
+    this.lastUse = this.now;                    // stay awake for the break rather than resting again
+    this.energy = Math.max(this.energy, 70);
+    this.spawnBang();
+    if (this.state === 'Sleeping' || this.state === 'LieDown') this.goTo('WakeUp');
+    else if (!['Airborne', 'Dragged', 'Crouch', 'Land'].includes(this.state)) this.goTo('Stretch');
+  }
+  stopFocus() { if (this.focusing) { this.focusing = false; this.lastUse = this.now; } }
+
+  setMusic(on) {
+    const starting = !!on && !this.music;
+    this.music = !!on;
+    if (!on) { this.noteT = 0; return; }
+    // the music just started: if he's awake and free, he dances straight away
+    if (starting && !this.focusing && !this.thinking && ['Idle', 'Sitting', 'Walk', 'Play'].includes(this.state)) this.startDance();
+  }
+  musicTick(dt) {
+    if (!this.music || this.thinking || ['Sleeping', 'LieDown', 'WakeUp', 'Dragged', 'Dance'].includes(this.state)) return;   // (his dance drawings have their own notes)
+    this.noteT -= dt;
+    if (this.noteT <= 0) { this.noteT = rand(1.2, 2.2); this.spawnNote(); }
+  }
+  spawnNote() { this.spawn(Math.random() < 0.5 ? '♪' : '♫', '#7a5cc4', 17, rand(-14, 14), -26, 2.2, 1, 'symbol', 10); }
+  // A new song: a little "now playing" bubble above his head.
+  showSong(text) {
+    const t = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!t) return;
+    this.spawn('🎵 ' + (t.length > 46 ? t.slice(0, 45) + '…' : t), '#3b5f8a', 22, 0, -5, 5, 0, 'text', 0);
+  }
+
   // Ask Theo is handing a question over: sit down and show little thought dots; afterwards carry on as normal.
   setThinking(on) {
     if (on === this.thinking) return;
@@ -700,7 +817,7 @@ class Cat {
   }
 
   updateEnergy(dt) {
-    const rates = { Walk: -0.35, Run: -1.5, Chase: -1.3, ToyChase: -1.1, Play: -0.7, Crouch: -1, Airborne: -1,
+    const rates = { Walk: -0.35, Run: -1.5, Chase: -1.3, ToyChase: -1.1, ToyPlay: -0.9, Dance: -0.6, Play: -0.7, Crouch: -1, Airborne: -1,
                     Sleeping: 2, LieDown: 0.5, Sitting: 0.25, Petted: 0.25 };
     const rate = rates[this.state] !== undefined ? rates[this.state] : 0.08;
     this.energy = Math.max(0, Math.min(100, this.energy + rate * dt));

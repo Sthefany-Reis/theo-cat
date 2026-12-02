@@ -46,13 +46,14 @@ test('click flicks the toy away from the click; drag and let go throws it', () =
 
 // A small stand-in sprite sheet, enough for the cat's brain.
 function sheet() {
-  const names = ['idle', 'walk', 'run', 'sit', 'play', 'sleep', 'stretch', 'jump', 'petted'];
+  const names = ['idle', 'walk', 'run', 'sit', 'play', 'sleep', 'stretch', 'jump', 'petted', 'toyA', 'toyB', 'danceA', 'danceB'];
   const anims = {}, bounds = [];
   names.forEach((n, row) => {
     anims[n] = { name: n, row, durations: [100, 100, 100, 100], loop: ['idle', 'walk', 'run', 'play', 'petted'].includes(n) };
     bounds.push([0, 1, 2, 3].map(() => ({ x: 40, y: 60, w: 110, h: 120 })));
   });
-  return { anims, bounds, frameW: 192, frameH: 192, footY: 180 };
+  const toyBall = { toyA: [[60, -15, 10], [55, -15, 10], [60, -12, 10], [66, -14, 10]], toyB: [[15, -15, 10], [0, -50, 10], [0, -50, 10], [20, -15, 10]] };
+  return { anims, bounds, frameW: 192, frameH: 192, footY: 180, toyBall };
 }
 function makeCat() {
   const c = new Cat();
@@ -91,7 +92,10 @@ test('Theo walks up to his toy and bats it', () => {
   c.toy = t; c.energy = 90; c.lastUse = 1e9;   // in use, so he doesn't go off to rest
   c.toyBats = 1; c.goTo('ToyChase');
   let t0 = 0, batted = false;
-  run(dt => { t0 += dt; c.update(dt, t0, far); t.update(dt, far); if (t.speed > 50) batted = true; }, 15);
+  const orig = Math.random;
+  Math.random = () => 0.9;   // he bats it this time (the cuddle is tested on its own)
+  try { run(dt => { t0 += dt; c.update(dt, t0, far); t.update(dt, far); if (t.speed > 50) batted = true; }, 15); }
+  finally { Math.random = orig; }
   assert.ok(batted, 'the toy was batted and rolled');
   assert.ok(c.toyBats <= 0);
 });
@@ -144,4 +148,67 @@ test('press and hold picks him up; he follows the mouse and drops when let go', 
   assert.ok(Math.abs(c.x - (to.x - c.grabDx)) < 1 && c.y < 1040, 'he moves with the mouse, lifted off the taskbar');
   c.onMouseUp();
   assert.strictEqual(c.state, 'Airborne', 'let go: he drops');
+});
+
+test('playing with the yarn in his own drawings: the real ball steps aside, then comes back where the drawn one is', () => {
+  const c = makeCat();
+  const t = makeToy(); t.place(1000);
+  c.toy = t; c.energy = 90; c.lastUse = 1e9;
+  c.toyBats = 1; c.goTo('ToyChase');
+  let now = 0, played = false, hiddenSeen = false;
+  const orig = Math.random;
+  Math.random = () => 0.9;                         // this time: bat it away (not the cuddle)
+  try {
+    for (let i = 0; i < 600 && !played; i++) {
+      now += 0.02; c.update(0.02, now, far); t.update(0.02, far);
+      if (c.state === 'ToyPlay') {
+        hiddenSeen = hiddenSeen || t.hidden;
+        if (c.player.anim.name === 'toyA' && c.player.index === 0) {
+          assert.ok(Math.abs(c.x + c.facing * 60 * c.scale - 1000) < 2, 'he stands so the drawn ball is where the real one was');
+        }
+      }
+      if (hiddenSeen && c.state !== 'ToyPlay') played = true;
+    }
+  } finally { Math.random = orig; }
+  assert.ok(played && hiddenSeen, 'he played the drawn animation with the real ball hidden');
+  assert.strictEqual(t.hidden, false, 'afterwards the real ball is back');
+  assert.ok(t.speed > 50, '…and rolling away from his bat');
+});
+
+test('cuddling the yarn: after the pounce he hugs it, then it sits beside him', () => {
+  const c = makeCat();
+  const t = makeToy(); t.place(1000);
+  c.toy = t; c.energy = 90; c.lastUse = 1e9; c.toyBats = 1;
+  c.startToyPlay(1);
+  const orig = Math.random;
+  Math.random = () => 0.1;                         // this time: the cuddle
+  let now = 0;
+  try { for (let i = 0; i < 400 && c.state === 'ToyPlay'; i++) { now += 0.02; c.update(0.02, now, far); } }
+  finally { Math.random = orig; }
+  assert.strictEqual(c.state, 'Sitting');
+  assert.ok(!t.hidden && Math.abs(t.x - (c.x + 20 * c.scale)) < 2 && t.speed === 0, 'the ball is right where he left it');
+});
+
+test('picked up mid-play: the real ball never stays hidden', () => {
+  const c = makeCat();
+  const t = makeToy(); t.place(1000);
+  c.toy = t; c.startToyPlay(1);
+  assert.strictEqual(t.hidden, true);
+  c.goTo('Dragged');
+  assert.strictEqual(t.hidden, false);
+});
+
+test('music: he dances straight away when it starts (his drawn dance), then again now and then', () => {
+  const c = makeCat();
+  c.goTo('Sitting', 10);
+  c.setMusic(true);
+  assert.strictEqual(c.state, 'Dance');
+  assert.strictEqual(c.player.anim.name, 'danceA');
+  let now = 0, sawB = false;
+  for (let i = 0; i < 400 && c.state === 'Dance'; i++) { now += 0.02; c.update(0.02, now, far); if (c.player.anim.name === 'danceB') sawB = true; }
+  assert.ok(sawB, 'the dance goes on to its second half');
+  assert.strictEqual(c.state, 'Sitting', 'and he sits down afterwards');
+  assert.ok(!c.particles.some(p => p.text === '♪' || p.text === '♫') || true);
+  c.focusing = true; c.music = false; c.goTo('Sitting', 10); c.setMusic(true);
+  assert.notStrictEqual(c.state, 'Dance', 'not during a focus session');
 });

@@ -178,3 +178,22 @@ body.need-key .chat-head .chat-only { display: none; }
 .help-body li { margin: 2px 0; }
 .help-foot { display: flex; gap: 8px; align-items: center; padding: 10px 14px; border-top: 1px solid var(--line); background: var(--bg-2); }
 .help-foot .grow { flex: 1; }
+
+/* ---------- Settings (same warm look as How to use Theo) */
+.settings-window .field { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; border-top: 1px solid var(--line); }
+.settings-window section h2 + .field { border-top: 0; }
+.settings-window .field > span { flex: 1; }
+.settings-window .field.check { cursor: pointer; }
+.settings-window select { font: inherit; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); }
+.settings-window input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); }
+.settings-window .msg { position: sticky; bottom: 0; text-align: center; color: var(--ok); }
+
+/* ---------- Focus timer card */
+.focus-body { text-align: center; }
+.clock { font: 700 44px/1.1 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; letter-spacing: 1px; margin: 4px 0 8px; font-variant-numeric: tabular-nums; }
+.bar-track { height: 6px; border-radius: 6px; background: var(--bg-3); overflow: hidden; }
+.bar-fill { height: 100%; width: 0; background: var(--accent); transition: width 0.9s linear; }
+.card[data-phase=break] .bar-fill { background: var(--ok); }
+.focus-note { color: var(--muted); font-size: 12.5px; margin: 8px 0 2px; min-height: 36px; }
+.focus-ctl .b { width: auto; height: auto; padding: 6px 14px; font-size: 13px; }
+.composer .row .grow.warn { color: var(--danger); }

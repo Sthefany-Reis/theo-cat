@@ -17,7 +17,9 @@ time from the menu (**❓ How to use Theo…**).
 | Menu item | What it does |
 |---|---|
 | 💬 **Ask Theo…** | Theo's own chat: type a question and the answer appears right there (see below). |
-| 🎵 **Music…** | What's playing in the Spotify app, with Play/Pause, Previous, Next and Open Spotify. No login: it reads the Spotify app on this computer through Windows' media controls. Music keeps playing while you chat. |
+| 🎵 **Music…** | What's playing in the Spotify app, with Play/Pause, Previous, Next and Open Spotify. No login: it reads the Spotify app on this computer through Windows' media controls. Music keeps playing while you chat. While music plays, notes float up and Theo hops along; a new song gets a "now playing" bubble (both can be switched off in Settings). |
+| ⏱ **Focus timer…** | A focus session (25 minutes by default): Theo naps beside you, then wakes up, stretches and a Windows notification says it's break time (5 minutes). Pause, skip the break or stop any time; the card counts today's sessions. |
+| ⚙ **Settings…** | Everything in one place: size, coat, chase, toy, resting spot, Start with Windows, focus and break lengths, music reactions, your Gemini key and recent questions. Changes apply straight away. |
 | 🧶 **Toy** | His ball of yarn (on by default). He bats it about now and then; click it to flick it, or drag and throw it, and he'll chase it. Untick to put it away. |
 | **Resting spot** | Where he settles when you haven't used him for 2 minutes (no clicks, petting, menus, Ask Theo or Music): **Right side** (default), **Left side**, or **Anywhere** to let him roam. Using him again wakes him up. |
 | *(on Theo himself)* | Click him and he reacts. **Press and hold** to pick him up and move him; let go to drop or throw him. When he's asleep, a single click just makes him stir: **double-click** to wake him up. |
@@ -44,7 +46,7 @@ anyone with it could use your free quota under your Google account.
 
 **Good to know.** Your questions go to Google to be answered. On the free tier, Google may use them
 to improve its products, so leave out anything private. The free tier has limits per minute and per
-day (Theo explains when you hit one and puts your question back), Google requires users to be 18 or
+day (Theo explains when you hit one and puts your question back; a note under the box shows today's questions and when the limit resets, with a link to your exact limits in AI Studio), Google requires users to be 18 or
 over, and the free tier isn't offered in every country. Gemini here has no web access. Theo uses
 Gemini 4 Hydrogen and moves to another free model if Google retires it. The chat shows answers as
 text only (never runs anything in them). Recent questions are saved on this computer only
@@ -83,10 +85,14 @@ button, and only after every test passes.
 - `src/main.js`: overlay windows, click-through, tray/menu, Music card and Ask Theo windows, IPC
 - `src/renderer/`: draws the cat on each monitor's overlay
 - `src/sprites.js`: loads and measures sprite sheets ("coats")
+- `art/` + `tools/make-sprites.js`: the drawings of Theo playing with his yarn and dancing, and of the
+  yarn ball itself, and the tool that turns them into the toy and dance rows of each coat and
+  `sprites/yarn.png` (`npx electron tools/make-sprites.js`)
 - `src/media.js`: reads and controls the Spotify app without a login
 - `src/gemini.js`: Ask Theo's chat: Gemini API requests, streaming, Stop, follow-ups, errors
 - `src/keystore.js`: the user's Gemini key, encrypted with Windows' protection (`safeStorage`)
-- `src/recent.js`: Ask Theo's recent questions
+- `src/recent.js`, `src/usage.js`: Ask Theo's recent questions, and today's use (Google's day, reset at midnight Pacific)
+- `src/focus.js`: the focus timer's clock (focus, break, pause, sessions today)
 - `src/migrate.js`: brings settings over from when the app was called "Tabby"
 - `src/shared/markdown.js`: turns answers into safe formatted text (never HTML)
 - `src/ui/`: the Music card and the Ask Theo window

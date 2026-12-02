@@ -12,10 +12,13 @@ class Toy {
     this.x = 0; this.y = 0; this.vx = 0; this.vy = 0; this.angle = 0;
     this.scale = 0.58; this.r = 13;
     this.held = false; this.grabDx = 0; this.grabDy = 0; this.downPos = null;
+    this.hidden = false;   // while Theo plays with it in his own drawings, the real ball steps aside
     this.areas = []; this.minX = 0; this.maxX = 1000; this.virtualTop = 0;
   }
 
-  setScale(s) { this.scale = s; this.r = 26 * s; this.setScreens(this.areas); }
+  // the same size as the ball in his drawings (about 12 frame pixels across the middle), so nothing
+  // jumps when his drawn ball and the real one swap places
+  setScale(s) { this.scale = s; this.r = 13 * s; this.setScreens(this.areas); }
   setScreens(areas) {
     this.areas = areas;
     if (!areas.length) return;
@@ -44,7 +47,7 @@ class Toy {
   get speed() { return Math.hypot(this.vx, this.vy); }
   get resting() { return !this.held && this.speed < 5 && this.y >= this.groundAt(this.x) - this.r - 1; }
 
-  contains(p, pad = 10) { return Math.hypot(p.x - this.x, p.y - this.y) <= this.r + pad; }
+  contains(p, pad = 14) { return !this.hidden && Math.hypot(p.x - this.x, p.y - this.y) <= this.r + pad; }
   rect() { return { x: this.x - this.r, y: this.y - this.r, w: this.r * 2, h: this.r * 2 }; }
 
   kick(vx, vy) { this.vx = vx; this.vy = vy; }
@@ -68,7 +71,7 @@ class Toy {
   }
 
   update(dt, cursor) {
-    if (!this.enabled) return;
+    if (!this.enabled || this.hidden) return;
     if (this.held) {
       const nx = cursor.x - this.grabDx;
       this.angle += (nx - this.x) / this.r;
@@ -96,7 +99,7 @@ class Toy {
   }
 
   renderState() {
-    if (!this.enabled) return null;
+    if (!this.enabled || this.hidden) return null;
     return { x: this.x, y: this.y, r: this.r, angle: this.angle };
   }
 }

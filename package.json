@@ -21,7 +21,8 @@
     "files": [
       "src/**/*",
       "sprites/**/*",
-      "package.json"
+      "package.json",
+      "build/icon.png"
     ],
     "directories": {
       "buildResources": "build",

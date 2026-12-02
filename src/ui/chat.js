@@ -10,6 +10,7 @@ let messages = [];      // [{id, role, text, status, error}]
 let recent = [];        // recent questions, newest first
 let busy = false;
 let hasKey = false;
+let usage = null;       // { count, limitHit, resetAt, limitsPage }
 
 function cleanErr(e) { return String((e && e.message) || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ''); }
 async function call(ch, p) { try { return await window.theo.invoke(ch, p); } catch (e) { return { ok: false, message: cleanErr(e) }; } }
@@ -144,7 +145,24 @@ function renderEmpty() {
   return box;
 }
 
+// The gentle note under the box: today's questions and when the free daily limit resets.
+function renderUsage() {
+  const box = $('usage');
+  if (!usage) return;
+  const at = new Date(usage.resetAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const text = usage.limitHit ? `Today’s free limit is used up · it resets at ${at}`
+    : usage.count ? `${usage.count} question${usage.count === 1 ? '' : 's'} today · free limit resets at ${at}`
+    : `Free Gemini key · limits reset daily at ${at}`;
+  const link = el('button', 'link small', 'See my limits ↗');
+  link.dataset.t = 'see-limits';
+  link.title = 'Your exact free-tier limits, in Google AI Studio';
+  link.onclick = () => call('open-limits');
+  box.replaceChildren(text + ' · ', link);
+  box.classList.toggle('warn', !!usage.limitHit);
+}
+
 function render() {
+  renderUsage();
   const log = $('log');
   const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 80;
   log.replaceChildren(...(messages.length ? messages.map(renderMessage) : [renderEmpty()]));
@@ -205,6 +223,7 @@ async function send() {
   input.value = ''; grow(); call('chat:draft', '');
   const r = await call('talk:send', text);
   if (r && r.recent) recent = r.recent;
+  if (r && r.usage) usage = r.usage;
   if (r && !r.ok) {
     if (r.draft && !input.value.trim()) { input.value = r.draft; grow(); }   // put the question back
     if (r.code === 'no-key') { hasKey = false; showSetup(true, r.message); return; }
@@ -230,6 +249,7 @@ call('chat:init').then(s => {
   messages = s.talk || [];
   recent = s.recent || [];
   busy = !!s.busy;
+  usage = s.usage || null;
   input.value = s.draft || '';
   $('status').textContent = '· Gemini, your free key';
   grow();
