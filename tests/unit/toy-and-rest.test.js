@@ -296,3 +296,10 @@ test('a press on the ball in his paws while he plays gives you the ball', () => 
   assert.ok(!t.hidden && Math.abs(t.x - at.x) < 1, 'the real ball is back, right where it was drawn');
   assert.notStrictEqual(c.state, 'ToyPlay', 'and he lets go of it');
 });
+
+test('a reminder tag shows its text as written (every “s” used to become a space)', () => {
+  const c = makeCat();
+  c.goTo('Idle', 5);
+  c.remind('⏰ Submit the essays  and   slides');
+  assert.strictEqual(c.notices[0], '⏰ Submit the essays and slides');
+});

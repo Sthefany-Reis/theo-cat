@@ -778,7 +778,7 @@ class Cat {
     this.spawnBang();
     if (this.state === 'Sleeping' || this.state === 'LieDown') this.goTo('WakeUp');
     else if (!['Airborne', 'Dragged', 'Crouch', 'Land'].includes(this.state)) this.goTo('Stretch');
-    const t = String(text).replace(/s+/g, ' ').trim();
+    const t = String(text).replace(/\s+/g, ' ').trim();
     this.notices.push(t.length > 48 ? t.slice(0, 47) + '…' : t);   // stays above him until you click him
   }
   // A gentle break nudge: a big stretch and a suggestion to rest your eyes.

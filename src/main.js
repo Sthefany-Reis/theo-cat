@@ -71,6 +71,8 @@ function logError(where, err) {
   try {
     const file = path.join(app.getPath('userData'), 'error.log');
     fs.mkdirSync(path.dirname(file), { recursive: true });
+    // keep it small: past 1 MB, the old part moves to error.old.log (replacing an older one)
+    try { if (fs.statSync(file).size > 1024 * 1024) fs.renameSync(file, path.join(path.dirname(file), 'error.old.log')); } catch (e) { /* no log yet */ }
     fs.appendFileSync(file, `${new Date().toISOString()} [${where}] ${err && err.stack ? err.stack : err}\n`);
   } catch (e) { /* nowhere left to report */ }
 }

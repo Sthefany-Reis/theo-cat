@@ -93,6 +93,11 @@ class WindowsMedia {
     this.seq = 0;
     this.pending = new Map();
     this.idle = null;
+    // If PowerShell can't run (blocked by security software, say), don't start it again every few
+    // seconds: wait longer after each failure (15 s, 30 s, 1 min… up to 10 min).
+    this.failures = 0;
+    this.retryAt = 0;
+    this.stopping = false;
   }
 
   start() {
@@ -105,19 +110,36 @@ class WindowsMedia {
     readline.createInterface({ input: proc.stdout }).on('line', line => {
       let msg;
       try { msg = JSON.parse(line.trim().replace(/^﻿/, '')); } catch (e) { return; }
+      this.failures = 0;                    // it answered: all is well
       const p = this.pending.get(msg.id);
       if (p) { this.pending.delete(msg.id); clearTimeout(p.timer); delete msg.id; p.resolve(msg); }
     });
     let err = '';
     proc.stderr.on('data', d => { err += d; if (err.length > 4000) err = err.slice(-4000); });
+    const fail = why => {
+      if (this.stopping) return;
+      this.failures++;
+      this.retryAt = Date.now() + Math.min(10 * 60000, 15000 * 2 ** (this.failures - 1));
+      if (this.failures <= 3) this.log('media-bridge', why);   // a few lines, not one every 3 s for ever
+    };
+    const giveUp = () => {
+      if (this.proc === proc) this.proc = null;
+      for (const [id, p] of this.pending) { clearTimeout(p.timer); p.resolve({ ok: false, code: 'unavailable', message: 'Couldn’t read the Windows media controls.' }); this.pending.delete(id); }
+    };
+    if (proc.stdin) proc.stdin.on('error', () => {});   // it's gone: the 'exit' or 'error' below says so
+    proc.on('error', e => { fail(`couldn’t start PowerShell: ${e.message}`); giveUp(); });
     proc.on('exit', code => {
-      if (code) this.log('media-bridge', `exited ${code}: ${err.trim().slice(0, 500)}`);
+      if (code) fail(`exited ${code}: ${err.trim().slice(0, 500)}`);
       if (this.proc === proc) this.proc = null;
       for (const [id, p] of this.pending) { clearTimeout(p.timer); p.resolve({ ok: false, code: 'unavailable', message: 'Couldn’t read the Windows media controls.' }); this.pending.delete(id); }
     });
   }
 
   request(cmd) {
+    if (!this.proc && Date.now() < this.retryAt) {
+      return Promise.resolve({ ok: false, code: 'unavailable', message: 'Couldn’t read the Windows media controls.' });
+    }
+    this.stopping = false;
     this.start();
     clearTimeout(this.idle);
     this.idle = setTimeout(() => this.stop(), IDLE_MS);
@@ -132,7 +154,7 @@ class WindowsMedia {
 
   state() { return this.request('state'); }
   control(action) { return this.request(action); }
-  stop() { clearTimeout(this.idle); if (this.proc) { try { this.proc.stdin.end(); this.proc.kill(); } catch (e) { /* already gone */ } this.proc = null; } }
+  stop() { clearTimeout(this.idle); if (this.proc) { this.stopping = true; try { this.proc.stdin.end(); this.proc.kill(); } catch (e) { /* already gone */ } this.proc = null; } }
 }
 
 // Test double: the end-to-end tests drive this instead of the real Spotify app.
@@ -177,4 +199,4 @@ function shareText(np) {
   return { text: `\u{1F3B5} Listening to ${who} on Spotify\n${link}`, link };
 }
 
-module.exports = { createMedia, shareText };
+module.exports = { createMedia, shareText, WindowsMedia };
