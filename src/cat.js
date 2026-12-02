@@ -156,7 +156,7 @@ class Cat {
     const toy = this.toy;
     if (toy && toy.enabled && !toy.held && !this.quiet && toy.speed > 260 * this.scale && now >= this.toyCooldown &&
         !this.thinking && this.energy > 20 && !this.isResting(now) &&
-        (s === 'Idle' || s === 'Walk' || s === 'Sitting' || (s === 'Play' && !this.chasePaw))) {
+        (s === 'Idle' || s === 'Walk' || s === 'Sitting' || s === 'Dance' || (s === 'Play' && !this.chasePaw))) {   // even mid-dance
       this.toyBats = 1 + Math.floor(Math.random() * 3);
       this.toyCooldown = now + 3;
       this.goTo('ToyChase');
@@ -322,7 +322,7 @@ class Cat {
       5,                                               // 5 stretch
       5 * e,                                           // 6 hop
       cursorNearby && !this.quiet ? 12 * e : 0,        // 7 hunt the cursor
-      toyNear && !this.quiet ? 24 * e : 0,             // 8 play with the toy
+      toyNear && !this.quiet ? (this.music ? 80 : 24) * e : 0,   // 8 play with the toy (with music too, between dances)
       this.music && !this.quiet ? 300 : 0,             // 9 dance: while music plays, it's what he mostly does
     ];
     switch (weightedPick(w)) {

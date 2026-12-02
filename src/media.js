@@ -46,7 +46,14 @@ function Get-State {
   $browser = Get-Browser $s
   $p = Await ($s.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
   $info = $s.GetPlaybackInfo()
+  # the titles of the browser's windows (each shows its open tab): Theo matches the song to one of
+  # them to tell which site is playing (YouTube, Spotify…). They never leave this computer.
+  $wins = @()
+  if ($browser) {
+    $wins = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -and $browsers.ContainsKey($_.ProcessName.ToLower()) } | ForEach-Object { [string]$_.MainWindowTitle })
+  }
   return @{
+    windows = $wins
     ok = $true; running = $true; active = [bool]$p.Title
     source = $(if ($browser) { 'browser' } else { 'app' }); browser = [string]$browser
     playing = ($info.PlaybackStatus.ToString() -eq 'Playing')
@@ -84,6 +91,24 @@ while ($true) {
   [Console]::Out.Flush()
 }
 `;
+
+// Which website is playing in a browser? Windows only says which browser, but each browser window's
+// title shows its tab ("Never Gonna Give You Up - YouTube - Google Chrome"; Spotify's player shows
+// "Song • Artist"). If a window's title has the song in it, its title says the site. A song in a
+// background tab can't be matched: then the site is unknown.
+const SITES = [[/YouTube Music/i, 'YouTube Music'], [/YouTube/i, 'YouTube'], [/Spotify| • /i, 'Spotify'],
+  [/SoundCloud/i, 'SoundCloud'], [/Apple Music/i, 'Apple Music'], [/Deezer/i, 'Deezer'], [/Tidal/i, 'Tidal'],
+  [/Amazon Music/i, 'Amazon Music'], [/Twitch/i, 'Twitch'], [/Netflix/i, 'Netflix'], [/BBC Sounds/i, 'BBC Sounds']];
+function siteFor(st) {
+  if (!st || st.source !== 'browser' || !st.title) return '';
+  const song = String(st.title).toLowerCase();
+  for (const w of Array.isArray(st.windows) ? st.windows : []) {
+    if (!String(w).toLowerCase().includes(song)) continue;
+    const hit = SITES.find(([re]) => re.test(w));
+    if (hit) return hit[1];
+  }
+  return '';
+}
 
 class WindowsMedia {
   constructor({ dir, log }) {
@@ -152,7 +177,11 @@ class WindowsMedia {
     });
   }
 
-  state() { return this.request('state'); }
+  async state() {
+    const st = await this.request('state');
+    if (st && st.ok) { st.site = siteFor(st); delete st.windows; }   // the window titles stay here
+    return st;
+  }
   control(action) { return this.request(action); }
   stop() { clearTimeout(this.idle); if (this.proc) { this.stopping = true; try { this.proc.stdin.end(); this.proc.kill(); } catch (e) { /* already gone */ } this.proc = null; } }
 }
@@ -160,7 +189,7 @@ class WindowsMedia {
 // Test double: the end-to-end tests drive this instead of the real Spotify app.
 class FakeMedia {
   constructor() {
-    this.fake = { running: true, active: true, playing: false, title: 'La Bachata', artist: 'Manuel Turizo', album: '2000', canNext: true, canPrev: true, canToggle: true, source: 'app', browser: '' };
+    this.fake = { running: true, active: true, playing: false, title: 'La Bachata', artist: 'Manuel Turizo', album: '2000', canNext: true, canPrev: true, canToggle: true, source: 'app', browser: '', site: '' };
     this.calls = [];
   }
   async state() { return Object.assign({ ok: true }, this.fake); }
@@ -199,4 +228,4 @@ function shareText(np) {
   return { text: `\u{1F3B5} Listening to ${who} on Spotify\n${link}`, link };
 }
 
-module.exports = { createMedia, shareText, WindowsMedia };
+module.exports = { createMedia, shareText, WindowsMedia, siteFor };

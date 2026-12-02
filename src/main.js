@@ -22,7 +22,8 @@ const { GeminiChat } = require('./gemini');
 const { FocusTimer, clock } = require('./focus');
 const { Usage } = require('./usage');
 const { remember } = require('./recent');
-const { parseReminder, looksLikeReminder, whenText, Reminders } = require('./remind');
+const { parseReminder, looksLikeReminder, whenText, Reminders, calendarLink } = require('./remind');
+const { createWake, ARG: WAKE_ARG } = require('./wake');
 
 const SIZES = { Small: 0.42, Medium: 0.58, Large: 0.8 };
 const TEST = process.env.THEO_TEST === '1';
@@ -41,6 +42,8 @@ let hidden = false;
 let media = null;
 let chatWin = null, musicWin = null, helpWin = null, focusWin = null, settingsWin = null, remindWin = null;
 let reminders = null;    // "remind me at 3pm to …" (src/remind.js)
+let wake = null;         // opens Theo for the next reminder if he's closed then (src/wake.js)
+const wakeLog = [];      // test mode: what would have been sent to Task Scheduler
 let chatBounds = null;   // where the user left the chat window (this session)
 let chatDraft = '';      // unsent question, kept if the window is closed and reopened
 let recent = [], recentPath = null; // recent questions, newest first (this computer only)
@@ -61,7 +64,10 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(start);
   // Opening Theo again while he's already running (Start menu, desktop, taskbar): bring him back
   // into view, even if he was hidden, dropping in near the mouse pointer.
-  app.on('second-instance', () => { if (cat) callBack(); });
+  app.on('second-instance', (e, argv) => {
+    // Task Scheduler opening Theo for a reminder while he's already running: he delivers it himself
+    if (cat && !(argv || []).includes(WAKE_ARG)) callBack();
+  });
   app.on('window-all-closed', () => { /* keep running from the tray */ });
   app.on('will-quit', () => { if (media) media.stop(); try { globalShortcut.unregisterAll(); } catch (e) { /* not ready */ } });
 }
@@ -443,7 +449,12 @@ function reminderView() {
   const now = Date.now();
   return { list: reminders.upcoming().map(r => ({ id: r.id, text: r.text, when: whenText(r.at, now) })) };
 }
-function remindChanged() { toWin(remindWin, 'remind:update', reminderView()); refreshMenu(); }
+function remindChanged() { toWin(remindWin, 'remind:update', reminderView()); refreshMenu(); syncWake(); }
+function syncWake() {
+  if (!wake || !reminders) return;
+  const next = reminders.upcoming()[0];
+  wake.set(next ? next.at : null).catch(e => logError('wake', e));
+}
 function addReminder(text) {
   const p = parseReminder(text, Date.now());
   if (!p.ok) return p;
@@ -619,6 +630,10 @@ const handlers = {
   // ---- reminders
   'remind:list': () => reminderView(),
   'remind:add': text => { const r = addReminder(text); return Object.assign({ ok: r.ok, message: r.message, added: r.reminder ? { text: r.reminder.text, when: whenText(r.reminder.at) } : null }, reminderView()); },
+  'remind:calendar': id => {
+    const r = reminders.upcoming().find(x => x.id === String(id));
+    return r ? openExternal(calendarLink(r)).then(() => ({ ok: true })) : { ok: false };
+  },
   'remind:remove': id => { reminders.remove(String(id)); remindChanged(); return reminderView(); },
   'chat:draft': text => { chatDraft = String(text || '').slice(0, 100000); return true; },
   'chat:clear-recent': () => { recent = []; try { fs.rmSync(recentPath, { force: true }); } catch (e) { logError('recent', e); } return recent; },
@@ -659,6 +674,7 @@ const handlers = {
   'media:control': action => { cat.noteUse(); return media.control(action); },
   'media:open': () => openSpotify(),
   'media:open-web': () => openExternal('https://open.spotify.com/').then(() => ({ ok: true })),
+  'media:open-youtube': () => openExternal('https://www.youtube.com/').then(() => ({ ok: true })),
   // ---- shared
   // ---- How to use Theo
   'help:done': () => {
@@ -830,6 +846,15 @@ async function start() {
   // older versions marked any "too many requests" as the day's limit: after an update, start clean
   if (settings.welcomeShown !== app.getVersion() && usage.limitHit) { usage.limitHit = false; usage.save(); }
   reminders = new Reminders(path.join(app.getPath('userData'), 'reminders.json')).load();
+  if (process.platform === 'win32' && (app.isPackaged || TEST)) {
+    wake = createWake({
+      exe: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath, log: (w, m) => logError(w, m),
+      saved: Number.isFinite(settings.wakeAt) ? settings.wakeAt : null,
+      onSaved: at => { settings.wakeAt = at; saveSettings(); },
+      runner: TEST ? ps => { wakeLog.push(ps); return Promise.resolve(true); } : undefined,
+    });
+    syncWake();
+  }
   await keys.load();
   let talkTimer = null;
   talk = new GeminiChat({
@@ -841,6 +866,8 @@ async function start() {
       onPlace: name => { settings.weatherPlace = name; saveSettings(); },
       geoBase: TEST ? process.env.THEO_WEATHER_API : undefined,
       forecastBase: TEST ? process.env.THEO_WEATHER_API : undefined,
+      archiveBase: TEST ? process.env.THEO_WEATHER_API : undefined,
+      country: (() => { try { return app.getLocaleCountryCode() || null; } catch (e) { return null; } })(),   // to pick the right namesake
     },
     emit: (ev, p) => {
       if (ev === 'busy') { cat.setThinking(!!p); toChat('talk:busy', !!p); toChat('talk:update', talk.view()); return; }
@@ -870,7 +897,7 @@ async function start() {
       cat, media, opened, clickMenu, handlers,
       menuLabels: () => buildMenu().items.map(i => i.label), // separators appear as ''
       settings: () => settings, hidden: () => hidden,
-      chatWin: () => chatWin, musicWin: () => musicWin, helpWin: () => helpWin, focusWin: () => focusWin, settingsWin: () => settingsWin, focus, notices, chimes, focusTick, musicPoll, applySetting, musicSongShown: () => musicShown, reminders: () => reminders, remindTick, callBack, nudgeTick, nudgeUsed: () => nudgeUsed, setTestIdle: s => { testIdle = s; }, talk, keys, usage: () => usage,
+      chatWin: () => chatWin, musicWin: () => musicWin, helpWin: () => helpWin, focusWin: () => focusWin, settingsWin: () => settingsWin, focus, notices, chimes, focusTick, musicPoll, applySetting, musicSongShown: () => musicShown, reminders: () => reminders, remindTick, wakeLog, callBack, nudgeTick, nudgeUsed: () => nudgeUsed, setTestIdle: s => { testIdle = s; }, talk, keys, usage: () => usage,
       recent: () => recent,
       overlaysVisible: () => [...overlays.values()].some(o => !o.win.isDestroyed() && o.win.isVisible()),
       toy, catMenuOpen: () => !!catMenu, closeCatMenu: () => { if (catMenu) catMenu.closePopup(); },

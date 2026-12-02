@@ -40,3 +40,13 @@ test('the Spotify reader backs off when PowerShell keeps failing', async () => {
     delete require.cache[require.resolve('../../src/media')];
   }
 });
+
+test('which website a browser is playing, from its window titles', () => {
+  const { siteFor } = require('../../src/media');
+  const b = (title, windows) => siteFor({ source: 'browser', title, windows });
+  assert.strictEqual(b('Never Gonna Give You Up', ['Inbox - Gmail - Google Chrome', '(3) Rick Astley - Never Gonna Give You Up (Official Video) - YouTube - Google Chrome']), 'YouTube');
+  assert.strictEqual(b('La Bachata', ['La Bachata • Manuel Turizo - Google Chrome']), 'Spotify');
+  assert.strictEqual(b('Midnight City', ['Midnight City - YouTube Music - Microsoft Edge']), 'YouTube Music');
+  assert.strictEqual(b('Song in a background tab', ['Inbox - Gmail - Google Chrome']), '', 'a background tab: unknown');
+  assert.strictEqual(siteFor({ source: 'app', title: 'x', windows: ['x - YouTube'] }), '', 'the Spotify app is just the app');
+});

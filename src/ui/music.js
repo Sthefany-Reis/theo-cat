@@ -14,14 +14,15 @@ function render() {
   let title, sub;
   if (!np) { title = 'Checking Spotify…'; sub = ''; }
   else if (!ok) { title = 'Can’t see what’s playing'; sub = np.message || ''; }
-  else if (!running) { title = 'Spotify isn’t open'; sub = 'Play something in the Spotify app or on open.spotify.com.'; }
-  else if (!active) { title = 'Nothing playing right now'; sub = 'Start something in Spotify (app or website).'; }
+  else if (!running) { title = 'Spotify isn’t open'; sub = 'Play something in Spotify (app or website) or on YouTube.'; }
+  else if (!active) { title = 'Nothing playing right now'; sub = 'Start something in Spotify or on YouTube.'; }
   else { title = np.title; sub = np.artist + (np.album ? ' · ' + np.album : ''); }
   $('track').textContent = title;
   $('artist').textContent = sub;
-  $('sub').textContent = active ? (playing ? '▶ Playing' : '⏸ Paused') : 'Spotify';
+  $('sub').textContent = active ? (playing ? '▶ Playing' : '⏸ Paused') : 'Spotify · YouTube';
   // where it's playing: the Spotify app, or the website in a browser
-  $('from').textContent = active ? (np.source === 'browser' ? `Playing in ${np.browser || 'your browser'}` : 'Playing in the Spotify app') : 'Spotify app or website';
+  $('from').textContent = active ? (np.source === 'browser' ? (np.site ? `On ${np.site} in ${np.browser || 'your browser'}` : `Playing in ${np.browser || 'your browser'}`) : 'Playing in the Spotify app') : 'Spotify or YouTube';
+  $('from').title = active && np.source === 'browser' && !np.site ? 'Playing in a tab Theo can’t see (Windows doesn’t say which site)' : '';
   $('play').textContent = playing ? '⏸' : '▶';
   $('play').title = playing ? 'Pause' : 'Play';
   $('play').disabled = !active;
@@ -51,6 +52,7 @@ $('prev').onclick = () => control('previous');
 $('next').onclick = () => control('next');
 $('open').onclick = () => call('media:open');
 $('openWeb').onclick = () => call('media:open-web');
+$('openYouTube').onclick = () => call('media:open-youtube');
 $('close').onclick = () => call('window:close');
 addEventListener('keydown', e => { if (e.key === 'Escape') call('window:close'); });
 

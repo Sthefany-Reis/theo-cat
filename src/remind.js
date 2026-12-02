@@ -117,6 +117,14 @@ function whenText(at, now = Date.now()) {
   return `${d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}, ${time}`;
 }
 
+// "Add to Google Calendar": a link that opens Google Calendar with the reminder filled in (15 minutes
+// long), so it also reaches the user's phone. Nothing is sent until they press Save there.
+function calendarLink(r) {
+  const z = t => new Date(t).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  const p = new URLSearchParams({ action: 'TEMPLATE', text: r.text, dates: `${z(r.at)}/${z(r.at + 15 * 6e4)}`, details: 'A reminder set with Theo.' });
+  return `https://calendar.google.com/calendar/render?${p}`;
+}
+
 class Reminders {
   constructor(file) { this.file = file; this.list = []; this.seq = 0; }
   load() {
@@ -143,4 +151,4 @@ class Reminders {
   upcoming() { return this.list.slice(); }
 }
 
-module.exports = { parseReminder, looksLikeReminder, whenText, Reminders, timeOfDay };
+module.exports = { parseReminder, looksLikeReminder, whenText, Reminders, timeOfDay, calendarLink };

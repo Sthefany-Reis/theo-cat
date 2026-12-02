@@ -17,7 +17,12 @@ function render(v) {
     x.className = 'icon'; x.textContent = '×'; x.title = 'Remove'; x.setAttribute('aria-label', 'Remove ' + r.text);
     x.dataset.t = 'remind-remove';
     x.onclick = async () => render(await call('remind:remove', r.id));
-    row.append(when, what, x);
+    const cal = document.createElement('button');
+    cal.className = 'icon'; cal.textContent = '📅'; cal.title = 'Add to Google Calendar (so it reaches your phone too)';
+    cal.setAttribute('aria-label', 'Add ' + r.text + ' to Google Calendar');
+    cal.dataset.t = 'remind-calendar';
+    cal.onclick = () => call('remind:calendar', r.id);
+    row.append(when, what, cal, x);
     return row;
   }));
   if (!v.list.length) {

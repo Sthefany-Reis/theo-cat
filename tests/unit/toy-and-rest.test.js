@@ -303,3 +303,20 @@ test('a reminder tag shows its text as written (every “s” used to become a s
   c.remind('⏰ Submit the essays  and   slides');
   assert.strictEqual(c.notices[0], '⏰ Submit the essays and slides');
 });
+
+test('with music on, the yarn still gets played with: a throw interrupts a dance, and he plays between dances', () => {
+  const c = makeCat(), t = makeToy();
+  c.toy = t; c.lastUse = 1e9; c.energy = 90;
+  c.goTo('Idle', 5); c.setMusic(true);
+  assert.strictEqual(c.state, 'Dance');
+  t.kick(700, -300);                                 // you throw the ball while he dances
+  let now = 0;
+  c.update(0.02, now += 0.02, far);
+  assert.strictEqual(c.state, 'ToyChase', 'he stops dancing to go after it');
+
+  let danced = 0, played = 0;
+  run(dt => { now += dt; t.update(dt, far); c.update(dt, now, far); c.energy = 90;
+    if (c.state === 'Dance') danced += dt; if (c.state === 'ToyChase' || c.state === 'ToyPlay') played += dt; }, 240);
+  assert.ok(danced > 20, `still mostly dancing (${danced.toFixed(0)} s)`);
+  assert.ok(played > 3, `…and plays with the yarn between dances (${played.toFixed(0)} s)`);
+});

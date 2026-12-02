@@ -204,9 +204,15 @@ async function musicFlow() {
   await checkWait(async () => /Playing in the Spotify app/.test(await mp.textContent('[data-t=from]')), 'the card says it’s playing in the Spotify app');
   // the Spotify website, playing in a browser
   await mp.click('[data-t=open-spotify-web]');
-  await checkWait(async () => (await main(app, () => global.__theo.opened.slice())).includes('https://open.spotify.com/'), '“Website” opens open.spotify.com in the browser');
+  await checkWait(async () => (await main(app, () => global.__theo.opened.slice())).includes('https://open.spotify.com/'), '“Web” opens open.spotify.com in the browser');
+  await mp.click('[data-t=open-youtube]');
+  await checkWait(async () => (await main(app, () => global.__theo.opened.slice())).includes('https://www.youtube.com/'), '“YouTube” opens YouTube in the browser');
   await main(app, () => { Object.assign(global.__theo.media.fake, { source: 'browser', browser: 'Chrome', title: 'Website Song', artist: 'Web Artist', playing: true }); });
   await checkWait(async () => (await mp.textContent('[data-t=track]')) === 'Website Song' && /Playing in Chrome/.test(await mp.textContent('[data-t=from]')), 'Spotify on the website (in Chrome) shows on the card too');
+  await main(app, () => { Object.assign(global.__theo.media.fake, { site: 'YouTube', title: 'A Music Video', artist: 'Some Channel' }); });
+  await checkWait(async () => /On YouTube in Chrome/.test(await mp.textContent('[data-t=from]')) && (await mp.textContent('[data-t=track]')) === 'A Music Video',
+    'a browser playing YouTube: the card says so (“On YouTube in Chrome”)');
+  await main(app, () => { Object.assign(global.__theo.media.fake, { site: '', title: 'Website Song', artist: 'Web Artist' }); });
   const nCalls = await main(app, () => global.__theo.media.calls.length);
   await mp.click('[data-t=next]');
   await checkWait(async () => (await main(app, () => global.__theo.media.calls.length)) === nCalls + 1, '…and the buttons control it');
@@ -283,12 +289,15 @@ async function extrasFlow() {
     '…and afterwards the real ball is back', 8000);
   await sleep(1200);
   await catShot(app, '01c-toy-real-ball');
-  await main(app, () => { const c = global.__theo.cat; c.lastUse = -1e6; c.restAfter = 120; c.lastUse = global.__theo.cat.now; c.goTo('Sitting', 30); });
+  await main(app, () => { const c = global.__theo.cat; c.lastUse = -1e6; c.restAfter = 120; c.lastUse = global.__theo.cat.now; c.goTo('Sitting', 30);
+    // the ball from the toy test may still be rolling: a rolling ball can (rightly) pull him out of a dance
+    const t = global.__theo.toy; t.vx = t.vy = 0; c.toyCooldown = c.now + 10; });
 
   // ---- Theo reacts to music
   await main(app, () => { const f = global.__theo.media.fake; f.running = true; f.active = true; f.playing = true; f.title = 'La Bachata'; f.artist = 'Manuel Turizo'; });
   await checkWait(async () => main(app, () => global.__theo.cat.music), 'while Spotify plays, Theo notices the music');
-  check(['Dance', 'Sitting', 'Idle'].includes(await main(app, () => global.__theo.cat.state)) && (await main(app, () => global.__theo.cat.state)) === 'Dance', 'when the music starts, he dances');
+  const startState = await main(app, () => global.__theo.cat.state);
+  check(startState === 'Dance', `when the music starts, he dances${startState === 'Dance' ? '' : ` (he was “${startState}”)`}`);
   await checkWait(async () => (await main(app, () => global.__theo.cat.player.anim.name)) === 'danceB' || (await main(app, () => global.__theo.cat.state)) !== 'Dance', '…through his dance moves', 6000);
   await checkWait(async () => (await main(app, () => global.__theo.cat.particles.map(p => p.text))).some(t => t === '♪' || t === '♫'), '…music notes float up', 8000);
   check((await main(app, () => global.__theo.cat.particles.map(p => p.text))).includes('🎵 La Bachata — Manuel Turizo')
@@ -353,8 +362,15 @@ async function extrasFlow() {
   await rp.press('[data-t=remind-input]', 'Enter');
   await checkWait(async () => /When should I remind you/.test(await rp.textContent('[data-t=remind-msg]')), 'without a time, Theo asks when (instead of guessing)');
   await shot(rp, '09-reminders');
+  await checkWait(async () => /--reminder-wake[\s\S]*Register-ScheduledTask/.test(await main(app, () => global.__theo.wakeLog.at(-1) || '')),
+    'a reminder coming up: Task Scheduler is set to open Theo then, in case he is closed');
+  await rp.click('[data-t=remind-calendar]');
+  await checkWait(async () => /^https:\/\/calendar\.google\.com\/calendar\/render\?action=TEMPLATE&text=Take\+the\+washing\+out&dates=\d{8}T\d{6}Z/.test(await main(app, () => global.__theo.opened.at(-1) || '')),
+    '📅 opens Google Calendar with the reminder filled in');
   await rp.click('[data-t=remind-remove]');
   await checkWait(async () => (await rp.locator('[data-t=remind-item]').count()) === 0, 'a reminder can be removed');
+  await checkWait(async () => /^Unregister-ScheduledTask/.test(await main(app, () => global.__theo.wakeLog.at(-1) || '')),
+    '…and with none left, the Task Scheduler task is removed');
   await main(app, () => { const c = global.__theo.cat; c.goTo('Sleeping', 999); global.__theo.reminders().add(Date.now() + 200, 'Submit the form'); });
   await checkWait(async () => (await main(app, () => (global.__theo.notices.at(-1) || {}).body)) === 'Submit the form', 'when it’s time, a Windows notification shows the reminder', 5000);
   check((await main(app, () => global.__theo.chimes.at(-1))) === 'reminder', '…and Theo meows');

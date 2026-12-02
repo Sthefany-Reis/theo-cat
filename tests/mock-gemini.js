@@ -24,7 +24,7 @@ function startMockGemini() {
       state.requests.push({ path: req.url, method: req.method, headers: req.headers, body });
       const json = (code, obj) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(obj)); };
       // Open-Meteo's geocoding and forecast (no key)
-      if (req.url.startsWith('/v1/search') || req.url.startsWith('/v1/forecast')) {
+      if (req.url.startsWith('/v1/search') || req.url.startsWith('/v1/forecast') || req.url.startsWith('/v1/archive')) {
         if (state.weather === 'down') return json(503, { error: true, reason: 'down' });
         const u = new URL(req.url, 'http://x');
         if (u.pathname === '/v1/search') {
@@ -34,6 +34,13 @@ function startMockGemini() {
             'new york': { name: 'New York', latitude: 40.71, longitude: -74.01, country: 'United States', country_code: 'US', admin1: 'New York' },
           };
           return json(200, places[n] ? { results: [places[n]] } : { generationtime_ms: 0.1 });
+        }
+        if (u.pathname === '/v1/archive') {   // last year: a mild, damp month
+          const s = new Date(u.searchParams.get('start_date') + 'T00:00Z'), e = new Date(u.searchParams.get('end_date') + 'T00:00Z');
+          const time = [];
+          for (const d = new Date(s); d <= e; d.setUTCDate(d.getUTCDate() + 1)) time.push(d.toISOString().slice(0, 10));
+          return json(200, { daily: { time, temperature_2m_max: time.map((_, i) => 10 + (i % 3)), temperature_2m_min: time.map(() => 3),
+            precipitation_sum: time.map((_, i) => (i % 2 ? 2 : 0)) } });
         }
         return json(200, {
           current: { time: '2026-12-02T14:00', temperature_2m: 7.4, apparent_temperature: 4.2, weather_code: 3, wind_speed_10m: 18, precipitation: 0 },

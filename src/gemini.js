@@ -176,7 +176,7 @@ class GeminiChat {
       if (this.weather && isWeatherQuestion(q)) {
         reply.weather = true; this.emit('update');
         const w = await lookupWeather(q, { fetchImpl: this.fetch, signal: ctrl.signal, savedPlace: this.weather.place,
-          geoBase: this.weather.geoBase, forecastBase: this.weather.forecastBase });
+          geoBase: this.weather.geoBase, forecastBase: this.weather.forecastBase, archiveBase: this.weather.archiveBase, country: this.weather.country });
         reply.weather = false;
         if (w) {
           input = `[Weather check]\n${w.context}\n[/Weather check]\n\n${q}`;

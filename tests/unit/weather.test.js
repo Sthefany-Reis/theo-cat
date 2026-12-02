@@ -56,9 +56,25 @@ test('places: the right namesake, countries refused, small namesakes flagged and
   assert.match(r.context, /Weather for Paris, Texas, United States/); assert.strictEqual(r.place, 'Paris, Texas');
   r = await lookupWeather('weather in Paris', { fetchImpl: R(paris) });
   assert.match(r.context, /Weather for Paris, Île-de-France/); assert.match(r.context, /There are others \(Texas, United States\)/);
-  r = await lookupWeather('weather in UK', { fetchImpl: async () => { throw new Error('should not be asked'); } });
-  assert.ok(!r.ok); assert.match(r.context, /whole country/);
-  r = await lookupWeather('weather in Texas', { fetchImpl: R([{ name: 'Texas', latitude: 20, longitude: -99, country: 'Mexico', admin1: 'Hidalgo', population: 993 }, { name: 'Texas', latitude: 21, longitude: -100, country: 'Mexico', admin1: 'San Luis Potosí' }]) });
+  r = await lookupWeather('weather in Europe', { fetchImpl: async () => { throw new Error('should not be asked'); } });
+  assert.ok(!r.ok); assert.match(r.context, /whole continent/);
+  // a country or state: its main city, in the right region
+  const asked = [];
+  const london = [{ name: 'London', latitude: 42.98, longitude: -81.24, country: 'Canada', country_code: 'CA', admin1: 'Ontario', population: 346765 },
+    { name: 'London', latitude: 51.5, longitude: -0.12, country: 'United Kingdom', country_code: 'GB', admin1: 'England', population: 8961989 }];
+  r = await lookupWeather('weather in the UK', { fetchImpl: async (u) => { asked.push(u); return R(london)(u); } });
+  assert.ok(r.ok); assert.match(asked[0], /name=London&/); assert.match(r.context, /Weather for London, England/);
+  assert.match(r.context, /asked about UK, a whole country or region.*varies across/); assert.strictEqual(r.place, null);
+  r = await lookupWeather('is it hot in Texas?', { fetchImpl: R([{ name: 'Houston', latitude: 29.76, longitude: -95.36, country: 'United States', country_code: 'US', admin1: 'Texas', population: 2304580 }]) });
+  assert.match(r.context, /Weather for Houston, Texas/);
+  // the user's own country first, unless the best-known one is a big city
+  const richmond = [{ name: 'Richmond', latitude: 37.55, longitude: -77.46, country: 'United States', country_code: 'US', admin1: 'Virginia', population: 50000 },
+    { name: 'Richmond', latitude: 51.46, longitude: -0.3, country: 'United Kingdom', country_code: 'GB', admin1: 'England', population: 20000 }];
+  r = await lookupWeather('weather in Richmond', { fetchImpl: R(richmond), country: 'GB' });
+  assert.match(r.context, /Weather for Richmond, England/);
+  r = await lookupWeather('weather in Paris', { fetchImpl: R(paris), country: 'US' });
+  assert.match(r.context, /Weather for Paris, Île-de-France/);
+  r = await lookupWeather('weather in Tejas', { fetchImpl: R([{ name: 'Tejas', latitude: 20, longitude: -99, country: 'Mexico', admin1: 'Hidalgo', population: 993 }, { name: 'Tejas', latitude: 21, longitude: -100, country: 'Mexico', admin1: 'San Luis Potosí' }]) });
   assert.match(r.context, /Careful: this is a small place \(population 993\) in Hidalgo, Mexico/); assert.strictEqual(r.place, null);
 });
 
@@ -69,4 +85,32 @@ test('odd input: junk or endless places, a blank saved place, an empty forecast'
   assert.match(r.context, /didn’t say where/);
   r = await lookupWeather('weather in Leeds', { fetchImpl: async u => new Response(JSON.stringify(u.includes('/v1/search') ? { results: [{ name: 'Leeds', latitude: 53.8, longitude: -1.55 }] } : {}), { status: 200 }) });
   assert.ok(!r.ok); assert.match(r.context, /couldn’t be reached/);
+});
+
+test('further ahead than the forecast: the date is read, last year’s weather is fetched', async () => {
+  const { farAhead, lookupWeather } = require('../../src/weather');
+  assert.strictEqual(farAhead('weather tomorrow', '2026-12-02'), null);
+  assert.strictEqual(farAhead('weather on 10 December', '2026-12-02'), null);          // the forecast covers it
+  assert.deepStrictEqual([farAhead('weather in March', '2026-12-02').start, farAhead('weather in March', '2026-12-02').end], ['2027-03-01', '2027-03-31']);
+  assert.strictEqual(farAhead('rain on 25 December?', '2026-12-02').start, '2026-12-25');
+  assert.strictEqual(farAhead('weather on January 3rd', '2026-12-02').start, '2027-01-03');
+  assert.strictEqual(farAhead('weather next month', '2026-12-02').label, 'January 2027');
+  assert.strictEqual(farAhead('weather in 3 months', '2026-12-02').label, 'March 2027');
+  assert.strictEqual(farAhead('it may rain later', '2026-12-02'), null);               // "may" the verb
+  assert.strictEqual(findPlace('weather in March'), null);                              // a month, not March in Cambridgeshire
+  assert.strictEqual(findPlace('weather in Leeds in March'), 'Leeds');
+  const urls = [];
+  const fake = async (u) => { urls.push(u); return new Response(JSON.stringify(
+    u.includes('/v1/search') ? { results: [{ name: 'Leeds', latitude: 53.8, longitude: -1.55, country: 'United Kingdom', population: 455123 }] }
+    : u.includes('/v1/archive') ? { daily: { time: ['2026-03-01', '2026-03-02'], temperature_2m_max: [9, 11], temperature_2m_min: [2, 4], precipitation_sum: [3, 0] } }
+    : { current: { time: '2026-12-02T10:00', temperature_2m: 5, apparent_temperature: 3, weather_code: 0, wind_speed_10m: 5, precipitation: 0 }, daily: { time: ['2026-12-02'], weather_code: [0], temperature_2m_max: [6], temperature_2m_min: [1] } }), { status: 200 }); };
+  const r = await lookupWeather('what will the weather be in Leeds in March?', { fetchImpl: fake });
+  assert.ok(r.ok);
+  assert.ok(urls.some(u => /forecast_days=16/.test(u)));
+  assert.ok(urls.some(u => /\/v1\/archive\?.*start_date=2026-03-01&end_date=2026-03-31/.test(u)), urls.join('\n'));
+  assert.match(r.context, /asked about March 2027/);
+  assert.match(r.context, /Last year, in March 2026.*highs averaged 10°C and lows 3°C.*on 1 of 2 days/);
+  // the archive is down: still an answer, with no made-up numbers
+  const r2 = await lookupWeather('weather in Leeds in March', { fetchImpl: async (u) => u.includes('archive') ? new Response('', { status: 500 }) : fake(u) });
+  assert.ok(r2.ok); assert.match(r2.context, /don’t make up numbers/);
 });
