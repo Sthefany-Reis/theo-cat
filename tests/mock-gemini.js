@@ -28,7 +28,9 @@ function startMockGemini() {
       if (req.method === 'GET' && req.url.startsWith('/v1beta/models')) return json(200, { models: [{ name: 'models/gemini-4-hydrogen' }] });
       if (req.method === 'POST' && req.url.startsWith('/v1beta/interactions')) {
         if (state.retired.includes(body.model)) return json(404, { error: { code: 404, message: `models/${body.model} is not found`, status: 'NOT_FOUND' } });
-        if (state.mode === 'rate') return json(429, { error: { code: 429, message: 'Resource has been exhausted (e.g. check quota).', status: 'RESOURCE_EXHAUSTED' } });
+        // what Google sends when today's free allowance for a model is used up
+        if (state.mode === 'rate') return json(429, { error: { code: 429, message: 'You exceeded your current quota. Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 250', status: 'RESOURCE_EXHAUSTED',
+          details: [{ '@type': 'type.googleapis.com/google.rpc.QuotaFailure', violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier', quotaValue: '250' }] }] } });
         if (state.mode === 'down') return json(503, { error: { code: 503, message: 'The model is overloaded.', status: 'UNAVAILABLE' } });
         const id = 'v1_test_' + ++seq;
         res.writeHead(200, { 'content-type': 'text/event-stream' });

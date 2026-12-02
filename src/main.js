@@ -224,8 +224,15 @@ function tick() {
 
 function updateClickThrough() {
   const c = cat.cursor;
-  const over = cat.mouseDown || toy.held || cat.isOver(c) ||
-    (toy.enabled && toy.contains(c, 20));
+  // over one of Theo's own windows (Ask Theo, Settings…): clicks go to the window, even if he's
+  // standing in front of it, so he never blocks a button like Send
+  const onOwnWindow = [chatWin, musicWin, helpWin, focusWin, settingsWin, remindWin].some(w => {
+    if (!w || w.isDestroyed() || !w.isVisible() || w.isMinimized()) return false;
+    const b = w.getBounds();
+    return c.x >= b.x && c.x < b.x + b.width && c.y >= b.y && c.y < b.y + b.height;
+  });
+  const over = cat.mouseDown || toy.held || (!onOwnWindow && (cat.isOver(c) ||
+    (toy.enabled && toy.contains(c, 20))));
   for (const o of overlays.values()) {
     if (o.win.isDestroyed()) continue;
     const ignore = !over;
@@ -621,7 +628,7 @@ const handlers = {
     if (q && keys.hasKey) { recent = remember(recent, q); saveRecent(); cat.noteUse(); chatDraft = ''; }
     const r = await talk.send(q);
     if (r.ok || r.kept) usage.answered(Date.now());          // a question Google answered (even if stopped)
-    else if (r.code === 'rate') usage.hitLimit(Date.now());
+    else if (r.code === 'rate' && r.daily) usage.hitLimit(Date.now());   // only a real daily limit (every free model tried)
     return Object.assign({ recent, usage: usage.view(Date.now()) }, r);
   },
   'talk:stop': () => { talk.stop(); return true; },
@@ -810,6 +817,8 @@ async function start() {
   saveSettings();
   keys = new KeyStore(path.join(app.getPath('userData'), 'gemini-key.bin'));
   usage = new Usage(path.join(app.getPath('userData'), 'ask-usage.json')).load();
+  // older versions marked any "too many requests" as the day's limit: after an update, start clean
+  if (settings.welcomeShown !== app.getVersion() && usage.limitHit) { usage.limitHit = false; usage.save(); }
   reminders = new Reminders(path.join(app.getPath('userData'), 'reminders.json')).load();
   await keys.load();
   let talkTimer = null;

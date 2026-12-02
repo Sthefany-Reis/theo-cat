@@ -508,7 +508,7 @@ async function chatFlow() {
   mock.state.mode = 'ok';
 
   // problems are explained, and your question is put back
-  for (const [mode, re, label] of [['rate', /free limit is used up/, 'the free limit'], ['down', /busy or having trouble/, 'Gemini being down']]) {
+  for (const [mode, re, label] of [['rate', /free limit for today is used up/, 'the free limit'], ['down', /busy or having trouble/, 'Gemini being down']]) {
     mock.state.mode = mode;
     await cp.fill('[data-t=input]', 'Which deadline is first?');
     await cp.press('[data-t=input]', 'Enter');

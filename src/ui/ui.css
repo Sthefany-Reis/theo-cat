@@ -188,7 +188,9 @@ body.need-key .chat-head .chat-only { display: none; }
 .settings-window .minutes { white-space: nowrap; color: var(--muted); }
 .settings-window input[type=number] { font: inherit; width: 64px; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); text-align: right; }
 .settings-window input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); }
-.settings-window .msg { position: sticky; bottom: 0; text-align: center; color: var(--ok); }
+.settings-window .msg { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); margin: 0; padding: 6px 14px; border-radius: 999px;
+  background: var(--bg); border: 1px solid var(--line); box-shadow: 0 4px 14px rgba(0,0,0,0.12); color: var(--ok); font-weight: 600; white-space: nowrap; z-index: 5; }
+.settings-window .msg.err { color: var(--danger); white-space: normal; max-width: calc(100% - 32px); text-align: center; }
 
 /* ---------- Focus timer card */
 .focus-body { text-align: center; }

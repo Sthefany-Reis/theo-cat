@@ -41,49 +41,21 @@ theoOverlay.onSheet(async s => {
 
 theoOverlay.onState(st => { state = st; schedule(); });
 
-// Theo's meow, made on the spot (no sound files): a buzzy voice whose pitch rises then falls, shaped
-// by two "mouth" filters that glide from "ee" to "ah" to "ow", so it says "mi-aaow".
-//   reminder: one clear meow · focus done: two happy, higher meows · break over: one short, lower meow
-const MEOWS = {
-  reminder: [{ at: 0, pitch: 1, len: 0.75 }],
-  focus: [{ at: 0, pitch: 1.15, len: 0.5 }, { at: 0.62, pitch: 1.25, len: 0.7 }],
-  break: [{ at: 0, pitch: 0.85, len: 0.55 }],
-};
+// Theo meows when a reminder or the focus timer goes off: the meow is made by meow.js (loaded
+// before this file), built fresh each time so no two are quite the same.
 let audio = null;
-function meow(a, out, t, pitch, len) {
-  const f0 = 520 * pitch;
-  const src = a.createOscillator();
-  src.type = 'sawtooth';
-  src.frequency.setValueAtTime(f0 * 0.82, t);                          // "m": starts a little low
-  src.frequency.linearRampToValueAtTime(f0 * 1.45, t + len * 0.35);    // "i-a": rises
-  src.frequency.linearRampToValueAtTime(f0 * 0.95, t + len);           // "ow": falls away
-  const wob = a.createOscillator(), wobAmt = a.createGain();           // a little natural wobble
-  wob.frequency.value = 6.5; wobAmt.gain.value = f0 * 0.025;
-  wob.connect(wobAmt); wobAmt.connect(src.frequency);
-  const env = a.createGain();
-  env.gain.setValueAtTime(0.0001, t);
-  env.gain.exponentialRampToValueAtTime(1, t + 0.06);
-  env.gain.setValueAtTime(1, t + len * 0.65);
-  env.gain.exponentialRampToValueAtTime(0.0001, t + len);
-  src.connect(env);
-  // the mouth: two resonances moving from "ee" (300/2300 Hz) to "ah" (950/1500) to "ow" (550/900)
-  for (const [path, gain] of [[[300, 950, 550], 1], [[2300, 1500, 900], 0.55]]) {
-    const bp = a.createBiquadFilter(), g = a.createGain();
-    bp.type = 'bandpass'; bp.Q.value = 6; g.gain.value = gain;
-    bp.frequency.setValueAtTime(path[0] * pitch, t);
-    bp.frequency.linearRampToValueAtTime(path[1] * pitch, t + len * 0.35);
-    bp.frequency.linearRampToValueAtTime(path[2] * pitch, t + len);
-    env.connect(bp); bp.connect(g); g.connect(out);
-  }
-  src.start(t); wob.start(t); src.stop(t + len + 0.05); wob.stop(t + len + 0.05);
-}
 theoOverlay.onChime(kind => {
   try {
     audio = audio || new AudioContext();
     if (audio.state === 'suspended') audio.resume();
-    const out = audio.createGain(); out.gain.value = 0.9; out.connect(audio.destination);
     const t0 = audio.currentTime + 0.05;
-    for (const m of MEOWS[kind] || MEOWS.reminder) meow(audio, out, t0 + m.at, m.pitch, m.len);
+    for (const m of TheoMeow.PATTERNS[kind] || TheoMeow.PATTERNS.reminder) {
+      const samples = TheoMeow.render(audio.sampleRate, m);
+      const buf = audio.createBuffer(1, samples.length, audio.sampleRate);
+      buf.copyToChannel(samples, 0);
+      const src = audio.createBufferSource();
+      src.buffer = buf; src.connect(audio.destination); src.start(t0 + m.at);
+    }
   } catch (e) { /* no sound device: the notification still shows */ }
 });
 

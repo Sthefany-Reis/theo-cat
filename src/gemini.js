@@ -36,7 +36,20 @@ function describeError(status, body, model) {
     return { code: 'model', message: `Google no longer offers ${model}.` };
   }
   if (status === 429) {
-    return { code: 'rate', message: 'Gemini’s free limit is used up for now. Wait a minute and try again (the daily limit resets the next day), or ask Claude instead.' };
+    // Google says "too many" for different reasons; its details say which (quota id, limit, retry delay)
+    const all = text + ' ' + reasons;
+    const wait = /"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/.exec(reasons);
+    const secs = wait ? Math.ceil(Number(wait[1])) : 0;
+    if (/limit:\s*0\b|"quotaValue"\s*:\s*"0"/i.test(all)) {
+      return { code: 'quota-model', message: `Your key has no free quota for ${model}.` };      // try another model
+    }
+    if (/PerDay|per day|daily/i.test(all)) {
+      return { code: 'rate', daily: true, message: 'Gemini’s free limit for today is used up. It resets at midnight Pacific time (see the note under the box).' };
+    }
+    if (/PerMinute|per minute/i.test(all) || secs) {
+      return { code: 'rate-minute', retryIn: secs, message: `Too many questions in a short time for Gemini’s free tier. Try again in ${secs ? secs + ' seconds' : 'a minute'}.` };
+    }
+    return { code: 'rate-minute', message: 'Gemini is getting too many requests right now. Wait a minute and try again.' };
   }
   if (status >= 500) return { code: 'down', message: 'Gemini is busy or having trouble right now. Try again in a moment.' };
   return { code: 'error', message: `Gemini couldn’t answer (${status}${text ? ': ' + text : ''}).` };
@@ -152,7 +165,11 @@ class GeminiChat {
           if (this.search && r.status === 400 && /google_search|tool|grounding|search/i.test(why)) {   // search not offered: answer without it
             this.search = false; fail = null; attempt--; continue;
           }
-          if (fail.code === 'model' && MODELS.indexOf(this.model) < MODELS.length - 1) {   // retired: next model
+          if (this.search && r.status === 429 && /search|grounding/i.test(why)) {   // the search allowance ran out: answer without it
+            this.search = false; fail = null; attempt--; continue;
+          }
+          // retired, or no free quota (left) on this model: each free model has its own allowance, try the next
+          if ((fail.code === 'model' || fail.code === 'quota-model' || (fail.code === 'rate' && fail.daily)) && MODELS.indexOf(this.model) < MODELS.length - 1) {
             this.model = MODELS[MODELS.indexOf(this.model) + 1];
             this.lastId = null; fail = null; continue;
           }

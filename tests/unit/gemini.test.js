@@ -56,7 +56,7 @@ test('the key is checked with a harmless request; a wrong key gets a clear messa
 });
 
 test('failures are explained, and the question is handed back', async () => {
-  for (const [mode, re] of [['rate', /free limit is used up/], ['down', /busy or having trouble/]]) {
+  for (const [mode, re] of [['rate', /free limit for today is used up/], ['down', /busy or having trouble/]]) {
     const { mock, chat } = await setup();
     mock.state.mode = mode;
     const r = await chat.send('Hello?');
@@ -112,7 +112,7 @@ test('if Google retires the model, Theo moves on to the next free one', async ()
 
 test('error descriptions', () => {
   assert.strictEqual(describeError(403, null).code, 'key');
-  assert.strictEqual(describeError(429, null).code, 'rate');
+  assert.strictEqual(describeError(429, null).code, 'rate-minute');
   assert.strictEqual(describeError(500, null).code, 'down');
   assert.strictEqual(describeError(404, null, 'x').code, 'model');
 });
@@ -184,4 +184,42 @@ test('if this key can’t use Google Search, Theo answers without it (and stops 
   assert.deepStrictEqual(bodies.map(b => !!b.tools), [true, false]);
   await chat.send('again');
   assert.strictEqual(bodies.at(-1).tools, undefined);
+});
+
+test('“too many requests” is read properly: no free quota on a model, per minute, or for the day', async () => {
+  const q429 = (message, quotaId, extra = []) => new Response(JSON.stringify({ error: { code: 429, message, status: 'RESOURCE_EXHAUSTED',
+    details: [{ '@type': 'type.googleapis.com/google.rpc.QuotaFailure', violations: [{ quotaId, quotaValue: /limit: 0/.test(message) ? '0' : '15' }] }, ...extra] } }), { status: 429 });
+
+  // the first model has no free quota for this key (limit: 0): Theo moves on to the next and answers
+  let models = [];
+  let chat = new GeminiChat({ keys: { key: 'k', hasKey: true }, fetchImpl: async (u, o) => {
+    const b = JSON.parse(o.body); models.push(b.model);
+    if (b.model === MODELS[0]) return q429(`Quota exceeded for metric: generate_content_free_tier_requests, limit: 0, model: ${b.model}`, 'GenerateRequestsPerDayPerProjectPerModel-FreeTier');
+    return new Response(docStream('Hi there!', []), { status: 200 });
+  } });
+  assert.deepStrictEqual(await chat.send('hi'), { ok: true, stopped: false });
+  assert.deepStrictEqual(models, [MODELS[0], MODELS[1]]);
+
+  // too many in a minute: no model change, a "try again in N seconds" message, not a daily limit
+  models = [];
+  chat = new GeminiChat({ keys: { key: 'k', hasKey: true }, fetchImpl: async (u, o) => {
+    models.push(JSON.parse(o.body).model);
+    return q429('Quota exceeded for metric: generate_content_free_tier_requests, limit: 15', 'GenerateRequestsPerMinutePerProjectPerModel-FreeTier',
+      [{ '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '27s' }]);
+  } });
+  const m = await chat.send('hi');
+  assert.strictEqual(m.code, 'rate-minute'); assert.ok(!m.daily);
+  assert.match(m.message, /Try again in 27 seconds/);
+  assert.deepStrictEqual(models, [MODELS[0]]);
+
+  // the daily allowance is used up on every free model: only then is it "used up for today"
+  models = [];
+  chat = new GeminiChat({ keys: { key: 'k', hasKey: true }, fetchImpl: async (u, o) => {
+    models.push(JSON.parse(o.body).model);
+    return q429('Quota exceeded for metric: generate_content_free_tier_requests, limit: 250', 'GenerateRequestsPerDayPerProjectPerModel-FreeTier');
+  } });
+  const d = await chat.send('hi');
+  assert.strictEqual(d.code, 'rate'); assert.strictEqual(d.daily, true);
+  assert.deepStrictEqual(models, MODELS, 'every free model was tried first');
+  assert.ok(!/Claude/.test(d.message), 'no mention of Claude any more');
 });
