@@ -15,7 +15,7 @@ class Toy {
     this.areas = []; this.minX = 0; this.maxX = 1000; this.virtualTop = 0;
   }
 
-  setScale(s) { this.scale = s; this.r = 22 * s; this.setScreens(this.areas); }
+  setScale(s) { this.scale = s; this.r = 26 * s; this.setScreens(this.areas); }
   setScreens(areas) {
     this.areas = areas;
     if (!areas.length) return;
@@ -44,7 +44,7 @@ class Toy {
   get speed() { return Math.hypot(this.vx, this.vy); }
   get resting() { return !this.held && this.speed < 5 && this.y >= this.groundAt(this.x) - this.r - 1; }
 
-  contains(p, pad = 6) { return Math.hypot(p.x - this.x, p.y - this.y) <= this.r + pad; }
+  contains(p, pad = 10) { return Math.hypot(p.x - this.x, p.y - this.y) <= this.r + pad; }
   rect() { return { x: this.x - this.r, y: this.y - this.r, w: this.r * 2, h: this.r * 2 }; }
 
   kick(vx, vy) { this.vx = vx; this.vy = vy; }

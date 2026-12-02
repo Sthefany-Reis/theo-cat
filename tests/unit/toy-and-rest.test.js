@@ -105,3 +105,43 @@ test('a rolling toy catches his eye', () => {
   c.update(0.02, 5, far);
   assert.strictEqual(c.state, 'ToyChase');
 });
+
+test('resting: he brings his toy back to his spot, and pats it now and then', () => {
+  const c = makeCat();
+  const t = makeToy(); t.place(1000);
+  c.toy = t; c.energy = 90; c.restSide = 'left'; c.restAfter = 5; c.lastUse = 0;
+  let now = 10, moved = 0, lastX = t.x;
+  run(dt => { now += dt; c.update(dt, now, far); t.update(dt, far); if (Math.abs(t.x - lastX) > 1) moved++; lastX = t.x; }, 120);
+  assert.ok(Math.abs(t.x - c.restX()) < 260, `the toy ends up near his resting spot (toy x=${Math.round(t.x)}, spot x=${Math.round(c.restX())})`);
+  assert.ok(Math.abs(c.x - c.restX()) < 260, `and so does he (x=${Math.round(c.x)})`);
+  assert.ok(moved > 20, 'the toy really moved');
+});
+
+test('asleep: one click makes him stir, a double-click wakes him up', () => {
+  const c = makeCat();
+  c.goTo('Sleeping', 999); c.now = 50;
+  c.onClicked();
+  assert.strictEqual(c.state, 'Sleeping', 'one click: still asleep');
+  c.now = 53; c.onClicked();                        // a second click much later: still just one click
+  assert.strictEqual(c.state, 'Sleeping');
+  c.now = 53.3; c.onClicked();                      // two clicks close together = double-click
+  assert.strictEqual(c.state, 'WakeUp', 'double-click: he wakes up');
+  assert.ok(c.energy >= 65);
+});
+
+test('press and hold picks him up; he follows the mouse and drops when let go', () => {
+  const c = makeCat();
+  let now = 100;
+  const at = { x: c.x, y: c.y - 60 };
+  c.update(0.02, now, at);
+  c.onMouseDown();
+  c.update(0.2, now += 0.2, at);
+  assert.notStrictEqual(c.state, 'Dragged', 'a quick press is still just a click');
+  c.update(0.2, now += 0.2, at);
+  assert.strictEqual(c.state, 'Dragged', 'holding for a moment picks him up');
+  const to = { x: at.x + 300, y: at.y - 200 };
+  c.update(0.05, now += 0.05, to);
+  assert.ok(Math.abs(c.x - (to.x - c.grabDx)) < 1 && c.y < 1040, 'he moves with the mouse, lifted off the taskbar');
+  c.onMouseUp();
+  assert.strictEqual(c.state, 'Airborne', 'let go: he drops');
+});

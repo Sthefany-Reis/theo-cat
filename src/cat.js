@@ -57,7 +57,8 @@ class Cat {
     this.areas = []; this.minX = 0; this.maxX = 1000; this.virtualTop = 0;
     this.now = 0;
     // the toy (set by main.js) and how keen he is on it right now
-    this.toy = null; this.toyBats = 0; this.toyCooldown = 0;
+    this.toy = null; this.toyBats = 0; this.toyCooldown = 0; this.toyHome = false;
+    this.lastSleepClick = -10;   // a second click soon after this one wakes him (double-click)
     // resting spot: after restAfter seconds without being used, he settles on one side of the main screen
     this.restSide = 'right'; this.restAfter = 120; this.restArea = null; this.lastUse = 0;
   }
@@ -119,7 +120,8 @@ class Cat {
     if (inst > 40) this.lastCursorMove = now;
 
     if (this.mouseDown) {
-      if (this.state !== 'Dragged' && dist(cursor, this.downPos) > 6) {
+      // moving the mouse while holding him, or just holding him for a moment, picks him up
+      if (this.state !== 'Dragged' && (dist(cursor, this.downPos) > 6 || now - this.downAt > 0.35)) {
         this.chaseUntil = 0; this.chasePaw = false; this.playAfterSit = false;
         this.goTo('Dragged');
       }
@@ -297,7 +299,7 @@ class Cat {
       5,                                               // 5 stretch
       5 * e,                                           // 6 hop
       cursorNearby ? 12 * e : 0,                       // 7 hunt the cursor
-      toyNear ? 12 * e : 0,                            // 8 play with the toy
+      toyNear ? 24 * e : 0,                            // 8 play with the toy
     ];
     switch (weightedPick(w)) {
       case 0: this.startWander(false); break;
@@ -307,24 +309,36 @@ class Cat {
       case 4: this.goTo('LieDown'); break;
       case 5: this.goTo('Stretch'); break;
       case 6: this.jumpVx = this.facing * rand(60, 200) * this.scale; this.jumpH = rand(70, 150) * this.scale; this.goTo('Crouch'); break;
-      case 8: this.toyBats = 2 + Math.floor(Math.random() * 3); this.goTo('ToyChase'); break;
+      case 8: this.toyHome = false; this.toyBats = 2 + Math.floor(Math.random() * 3); this.goTo('ToyChase'); break;
       default: this.startChase(now); break;
     }
   }
 
   // ------------------------------------------------------------ the toy
   // Walk or run up to the toy and bat it; after a little paw-play, go after it again a few times.
+  // When he's resting (toyHome), he bats it back towards his resting spot instead, so the toy
+  // ends up beside him there.
   thinkToy(now) {
     const toy = this.toy, sc = this.scale;
     if (!toy || !toy.enabled || toy.held || this.thinking || this.stateT > 15 || this.energy < 5) {
-      this.toyBats = 0; this.goTo('Idle', rand(1, 3)); return;
+      this.toyBats = 0; this.toyHome = false; this.goTo('Idle', rand(1, 3)); return;
+    }
+    if (this.toyHome && this.restArea && Math.abs(toy.x - this.restX()) < 150 * sc && toy.speed < 30 * sc) {
+      this.toyBats = 0; this.toyHome = false; this.goTo('SitDown'); return;   // it's home
     }
     const dx = toy.x - this.x, adx = Math.abs(dx), dir = dx > 0 ? 1 : -1;
     const reach = 46 * sc + toy.r;
     if (adx <= reach && toy.speed < 220 * sc && toy.y > this.y - 120 * sc) {
-      this.face(dir);
       this.targetVx = 0;
-      toy.kick(dir * rand(260, 620) * sc, -rand(80, 380) * sc);   // bat it!
+      if (this.toyHome && this.restArea) {
+        const home = this.restX() - toy.x, hd = home > 0 ? 1 : -1;
+        this.face(hd);
+        // just hard enough to roll it most of the way home (it slows down as it rolls)
+        toy.kick(hd * Math.max(160 * sc, Math.min(620 * sc, Math.abs(home) * 1.5)), -rand(40, 160) * sc);
+      } else {
+        this.face(dir);
+        toy.kick(dir * rand(260, 620) * sc, -rand(80, 380) * sc);   // bat it!
+      }
       this.toyBats--;
       this.toyCooldown = now + 2;
       this.goTo('Play', rand(0.6, 1.4));
@@ -347,7 +361,11 @@ class Cat {
   }
   // Not in use: go to the resting spot, then mostly nap or sit there (facing into the screen).
   restNext() {
-    const rx = this.restX(), sc = this.scale;
+    const rx = this.restX(), sc = this.scale, toy = this.toy;
+    const toyFree = toy && toy.enabled && !toy.held && this.energy > 15;
+    if (toyFree && Math.abs(toy.x - rx) > 220 * sc) {               // bring the toy home first
+      this.toyHome = true; this.toyBats = 8; this.goTo('ToyChase'); return;
+    }
     if (Math.abs(rx - this.x) > 24 * sc) {
       this.targetX = rx;
       this.goTo(Math.abs(rx - this.x) > 700 * sc ? 'Run' : 'Walk');
@@ -355,7 +373,8 @@ class Cat {
     }
     this.face(this.restSide === 'left' ? 1 : -1);
     const r = Math.random();
-    if (r < 0.6) this.goTo('LieDown');
+    if (toyFree && r < 0.2) { this.toyHome = true; this.toyBats = 1; this.goTo('ToyChase'); return; }   // a lazy pat
+    if (r < 0.65) this.goTo('LieDown');
     else if (r < 0.92) this.goTo('SitDown');
     else this.goTo('Stretch');
   }
@@ -569,13 +588,20 @@ class Cat {
 
     if (this.clickTimes.length >= 4) { this.clickTimes = []; this.spawnBang(); this.runAwayFromCursor(); return; } // too much!
 
-    if (s === 'Sleeping' || s === 'LieDown' || s === 'WakeUp') { // startled awake
-      this.spawnBang();
-      this.jumpVx = 0; this.jumpH = rand(150, 220) * this.scale;
-      this.energy = Math.max(this.energy, 55);
-      this.launch();
+    // Asleep: one click just makes him stir; a double-click wakes him up (he stretches and gets going).
+    if (s === 'Sleeping' || s === 'LieDown') {
+      if (now - this.lastSleepClick <= 0.5) {
+        this.lastSleepClick = -10;
+        this.energy = Math.max(this.energy, 65);
+        this.spawnHeart();
+        this.goTo('WakeUp');
+      } else {
+        this.lastSleepClick = now;
+        this.spawnZ();
+      }
       return;
     }
+    if (s === 'WakeUp') return;
 
     const r = Math.random();
     if (r < 0.45) { this.goTo('Petted'); this.spawnHeart(); }

@@ -8,7 +8,7 @@ const { migrateUserData, COAT_RENAMES } = require('../../src/migrate');
 
 function tmp() { return fs.mkdtempSync(path.join(os.tmpdir(), 'theo-mig-')); }
 
-test('the first start as Theo copies settings, coats and the Claude sign-in from Tabby', () => {
+test('the first start as Theo copies settings and coats from Tabby (not caches or website sign-ins)', () => {
   const root = tmp(), oldDir = path.join(root, 'Tabby'), newDir = path.join(root, 'Theo');
   fs.mkdirSync(path.join(oldDir, 'coats'), { recursive: true });
   fs.mkdirSync(path.join(oldDir, 'Partitions', 'claude'), { recursive: true });
@@ -19,8 +19,8 @@ test('the first start as Theo copies settings, coats and the Claude sign-in from
   fs.writeFileSync(path.join(oldDir, 'Partitions', 'claude', 'Cookies'), 'x');
   fs.mkdirSync(path.join(oldDir, 'Cache'));                       // caches are not copied
   const copied = migrateUserData(oldDir, newDir);
-  assert.ok(copied.includes('settings.json') && copied.includes('coats') && copied.includes('Local State'));
-  assert.strictEqual(fs.readFileSync(path.join(newDir, 'Partitions', 'claude', 'Cookies'), 'utf8'), 'x');
+  assert.ok(copied.includes('settings.json') && copied.includes('coats') && copied.includes('ask-recent.json'));
+  assert.ok(!fs.existsSync(path.join(newDir, 'Partitions')), 'old website sign-ins are not copied');
   assert.ok(fs.existsSync(path.join(newDir, 'coats', 'Ginger.json')));
   assert.ok(!fs.existsSync(path.join(newDir, 'Cache')));
   assert.ok(fs.existsSync(path.join(oldDir, 'settings.json')), 'the old folder is left alone');

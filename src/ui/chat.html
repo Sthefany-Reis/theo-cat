@@ -6,50 +6,61 @@
   <title>Ask Theo</title>
   <link rel="stylesheet" href="ui.css">
 </head>
-<body class="chat-window">
+<body class="chat-window need-key">
   <div class="chat">
-    <!-- the bar: always on top; while Claude is showing, its page sits right under this -->
-    <div class="bar" id="bar">
-      <div class="chat-head">
-        <div class="title"><span aria-hidden="true">&#x1F431;</span> Ask Theo</div>
-        <button class="b sm site-only" id="newQ" data-t="new-question" title="Back to the question box">&#x2190; New question</button>
-        <button class="b sm site-only" id="siteBrowser" data-t="site-browser" title="Open this conversation in your browser">Open in browser &#x2197;</button>
-        <button class="icon" id="close" data-t="close" title="Close (Esc). Your unsent question is kept." aria-label="Close">&times;</button>
-      </div>
-      <div class="hint hide" id="hint" data-t="hint" role="status"></div>
+    <div class="chat-head">
+      <div class="title"><span aria-hidden="true">&#x1F431;</span> Ask Theo <span class="status" id="status" data-t="status"></span></div>
+      <button class="icon chat-only" id="newChat" data-t="new-chat" title="New chat" aria-label="New chat">&#x270E;</button>
+      <button class="icon chat-only" id="settings" data-t="settings" title="Your Gemini API key" aria-label="Your Gemini API key">&#x2699;</button>
+      <button class="icon" id="close" data-t="close" title="Close (Esc). Your conversation is kept." aria-label="Close">&times;</button>
     </div>
 
-    <div class="ask">
-      <p class="lead">Type your question and <strong>Claude</strong> or <strong>Gemini</strong> answers it right here. A free account works (Gemini even without one); no API key or payment is needed in Theo.</p>
-      <div class="seg pick" role="radiogroup" aria-label="Ask with">
-        <span class="muted">Ask with</span>
-        <label><input type="radio" name="assistant" value="claude" data-t="use-claude"> Claude</label>
-        <label><input type="radio" name="assistant" value="gemini" data-t="use-gemini"> Gemini</label>
-      </div>
-      <textarea class="input" id="input" data-t="input" rows="5"
-        placeholder="Ask anything…  (Enter to ask · Shift+Enter for a new line)"></textarea>
-      <div class="row">
-        <div class="seg" id="whereBox" role="radiogroup" aria-label="Answer shows">
-          <span class="muted">Answer in</span>
-          <label><input type="radio" name="where" value="theo" data-t="where-theo"> this window</label>
-          <label><input type="radio" name="where" value="browser" data-t="where-browser"> my browser</label>
+    <!-- one-time setup: the user's own free Gemini API key -->
+    <div class="setup" data-t="setup">
+      <div class="inner">
+        <h2>Set up Ask Theo (free)</h2>
+        <p>Theo answers your questions with <strong>Google’s Gemini</strong>, using <strong>your own free API key</strong>. It takes about two minutes, once, and needs no card or payment.</p>
+        <ol class="steps">
+          <li>Open <button class="link" id="studio" data-t="open-studio">Google AI Studio</button> and sign in with your Google account.</li>
+          <li>Click <strong>Get API key</strong>, then <strong>Create API key</strong>, and copy it.</li>
+          <li>Paste it below and click <strong>Save key</strong>.</li>
+        </ol>
+        <label for="key">Your Gemini API key</label>
+        <input type="password" id="key" data-t="api-key" placeholder="AIza…" autocomplete="off" spellcheck="false">
+        <div class="actions">
+          <button class="b primary" id="saveKey" data-t="save-key">Save key</button>
+          <button class="b hide" id="backToChat" data-t="back-to-chat">Back to the chat</button>
+          <button class="b hide" id="removeKey" data-t="remove-key">Remove saved key</button>
         </div>
-        <button class="b primary" id="ask" data-t="ask">Ask Claude</button>
+        <div class="msg hide" id="setupMsg" data-t="setup-msg" role="status"></div>
+        <div class="box muted" data-t="privacy">
+          <strong>Good to know</strong>
+          <ul>
+            <li>Your key is stored <strong>encrypted on this computer</strong> and only ever sent to Google. Each person uses their own key; don’t share yours.</li>
+            <li>Your questions go to Google to be answered. On the free tier, <strong>Google may use them to improve its products</strong>, so leave out anything private.</li>
+            <li>The free tier has limits per minute and per day. Google requires you to be <strong>18 or over</strong>, and it isn’t offered in every country.</li>
+            <li>Gemini here can’t browse the web, so it won’t know today’s news.</li>
+          </ul>
+        </div>
       </div>
-      <div class="msg hide" id="msg" data-t="msg" role="status"></div>
+    </div>
 
-      <div class="recent hide" id="recentBox" data-t="recent">
-        <div class="recent-head"><strong>Recent questions</strong><button class="link" id="clearRecent" data-t="clear-recent">Clear</button></div>
-        <div id="recentList" data-t="recent-list"></div>
-        <div class="muted small">Click one to put it back in the box. Saved on this computer only.</div>
-      </div>
-
-      <div class="box muted" data-t="privacy">
-        <strong>How it works:</strong> the answer appears right here in this window (or in your browser, if you choose). Your question is filled in for you and also copied, so you can press <strong>Ctrl+V</strong> if it isn’t there. It goes to <span id="company">Anthropic</span> through your own account; Theo doesn’t send anything itself. To ask about a file, attach it on the site.
-        <div class="signout"><span id="signInClaude">The first time, sign in to Claude with your <strong>email</strong> (Google sign-in only works in a browser).</span><span id="signInGemini" class="hide">Gemini works here without signing in. To use your Google account, choose <strong>my browser</strong>.</span> <button class="link" id="signOut" data-t="sign-out">Sign out of Claude and Gemini in Theo</button></div>
+    <!-- the chat: every answer appears right here -->
+    <div class="talk">
+      <div class="log" id="log" data-t="log" aria-live="polite"></div>
+      <div class="banner err hide" id="banner" data-t="banner" role="alert"></div>
+      <div class="composer">
+        <textarea class="input" id="input" data-t="input" rows="2"
+          placeholder="Ask Theo anything…  (Enter to send · Shift+Enter for a new line)"></textarea>
+        <div class="row">
+          <span class="grow">Answered by Gemini with your free key · no web access</span>
+          <button class="b hide" id="stop" data-t="stop">&#x25A0; Stop</button>
+          <button class="b primary" id="send" data-t="send">Send</button>
+        </div>
       </div>
     </div>
   </div>
+  <script src="../shared/markdown.js"></script>
   <script src="chat.js"></script>
 </body>
 </html>

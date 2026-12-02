@@ -1,7 +1,7 @@
 # Theo 🐾
 
 A little cat who lives on your Windows desktop, with **his own toy**, **Spotify controls** and
-**Ask Theo**, where Claude or Gemini answers your questions. No API key or paid account needed.
+**Ask Theo**, his own chat, answered by Gemini with your own free API key.
 
 Theo walks along your taskbar, naps, stretches, plays with his ball of yarn, chases your mouse and
 reacts when you click, pet or pick him up. When you're not using him, he settles down on one side
@@ -16,46 +16,39 @@ time from the menu (**❓ How to use Theo…**).
 
 | Menu item | What it does |
 |---|---|
-| 💬 **Ask Theo…** | Type a question and Claude or Gemini answers it right in the window (see below). |
+| 💬 **Ask Theo…** | Theo's own chat: type a question and the answer appears right there (see below). |
 | 🎵 **Music…** | What's playing in the Spotify app, with Play/Pause, Previous, Next and Open Spotify. No login: it reads the Spotify app on this computer through Windows' media controls. Music keeps playing while you chat. |
 | 🧶 **Toy** | His ball of yarn (on by default). He bats it about now and then; click it to flick it, or drag and throw it, and he'll chase it. Untick to put it away. |
 | **Resting spot** | Where he settles when you haven't used him for 2 minutes (no clicks, petting, menus, Ask Theo or Music): **Right side** (default), **Left side**, or **Anywhere** to let him roam. Using him again wakes him up. |
+| *(on Theo himself)* | Click him and he reacts. **Press and hold** to pick him up and move him; let go to drop or throw him. When he's asleep, a single click just makes him stir: **double-click** to wake him up. |
 | Switch coat · Call Theo here · Let's play! · Time for a nap · Chase my cursor · Coat · Size · Hide Theo | The original pet controls. The two built-in coats are **Classic Theo** and **Theo Clear**. |
 
 ## Ask Theo
 
-Type a question beside Theo, choose **Ask with: Claude** or **Gemini**, and press **Enter**. Your
-own account answers it: **a free account works**, and paid plans work too. Theo needs no API
-key and nothing is billed through Theo.
+Theo's own chat. Type a question and press **Enter**: the answer streams into the chat, nicely
+formatted (lists, tables, code blocks with **Copy**), answered by Google's **Gemini** with **your
+own free API key**. Follow-up questions continue the conversation; **Stop** cuts an answer short;
+**✎** starts a new chat. Everything happens in that one window; links in answers open in your
+browser. The window starts at a quarter of your screen (half as wide and half as tall).
 
-- **Claude** answers **right in the Ask Theo window**: the real claude.ai page appears under
-  Theo's bar, with your question filled in, and you can keep chatting there. **← New question**
-  takes you back to the question box; **Open in browser ↗** moves the conversation to your
-  browser. If you prefer, set **Answer in: my browser** instead.
-- **Gemini** answers right in the window too, **without signing in** (Google doesn't allow its
-  sign-in inside apps). Gemini doesn't take the question from a link, so Theo pastes it into
-  Gemini's box for you: just press **Enter**. To use your Google account, choose
-  **Answer in: my browser** (or click **Open in browser ↗**) and press Ctrl+V there.
-- **Signing in to Claude in Theo:** the first time, sign in with your **email** (Apple and
-  Microsoft sign-in work too). If you click "Continue with Google", Theo keeps you on the sign-in
-  page, puts the cursor in the email box and shows a tip, because Google doesn't allow its sign-in
-  inside apps. You stay signed in until you click **Sign out of Claude and Gemini in Theo**.
-- **Recent questions:** your last 8 questions are listed; click one to put it back in the box,
-  or **Clear** to delete the list. It's saved on this computer only (`ask-recent.json` in Theo's
-  data folder). The answers themselves stay on the assistant's site.
-- The question is also **copied**, so if it isn't filled in (or it's very long, which opens an
-  empty chat instead), just press **Ctrl+V**.
-- Shift+Enter adds a new line. Closing the window keeps an unsent question until Theo is quit.
-- Theo sits down and shows his thinking dots (•••) for a moment as he hands the question over.
-- To ask about a file (a CV, a PDF, some code), attach it on the site itself.
+**Setting it up (once, about two minutes, free):**
 
-**Privacy and safety.** Theo doesn't call any AI service or store keys. The question goes to
-Anthropic (Claude) or Google (Gemini) only when it opens on their site.
-The assistant's page inside Ask Theo is the real website in a sandbox: it has no access to Theo or
-your files (except ones you pick to attach), only that assistant's pages (plus Apple/Microsoft
-sign-in for Claude) load there, and any other link opens in your browser. Questions opened in the browser can appear in its
-history. Theo 2.0 could save an encrypted API key, and 2.3 a ChatGPT sign-in; later versions
-delete them on start.
+1. Right-click Theo → **Ask Theo…**. Until a key is added, the setup screen shows instead of the chat.
+2. Click **Google AI Studio**, sign in with your Google account, and choose **Get API key → Create
+   API key**. No card or payment is needed.
+3. Paste the key and click **Save key**. Theo checks it with Google, then stores it **encrypted by
+   Windows** on this computer. To change or remove it: **⚙** in the chat.
+
+**Sharing Theo:** each person adds their **own** key. Never put a key inside the app or share yours:
+anyone with it could use your free quota under your Google account.
+
+**Good to know.** Your questions go to Google to be answered. On the free tier, Google may use them
+to improve its products, so leave out anything private. The free tier has limits per minute and per
+day (Theo explains when you hit one and puts your question back), Google requires users to be 18 or
+over, and the free tier isn't offered in every country. Gemini here has no web access. Theo uses
+Gemini 4 Hydrogen and moves to another free model if Google retires it. The chat shows answers as
+text only (never runs anything in them). Recent questions are saved on this computer only
+(`ask-recent.json`), and **Clear** in a new chat deletes them.
 
 ## Install
 
@@ -77,7 +70,7 @@ npm run dist:win    # build Windows installers into dist/
 ```
 
 The tests never touch your real data, music, browser or Claude account: they run with a
-temporary data folder, a pretend Spotify player and local stand-in pages for Claude and Gemini, and links
+temporary data folder, a pretend Spotify player and a local stand-in for Google's Gemini API, and links
 are recorded instead of opened.
 
 GitHub Actions runs the tests on every push and pull request (unit tests on Linux and Windows,
@@ -91,6 +84,9 @@ button, and only after every test passes.
 - `src/renderer/`: draws the cat on each monitor's overlay
 - `src/sprites.js`: loads and measures sprite sheets ("coats")
 - `src/media.js`: reads and controls the Spotify app without a login
-- `src/handoff.js`: Ask Theo helpers: the Claude/Gemini links, recent questions, which pages stay inside Ask Theo
+- `src/gemini.js`: Ask Theo's chat: Gemini API requests, streaming, Stop, follow-ups, errors
+- `src/keystore.js`: the user's Gemini key, encrypted with Windows' protection (`safeStorage`)
+- `src/recent.js`: Ask Theo's recent questions
 - `src/migrate.js`: brings settings over from when the app was called "Tabby"
+- `src/shared/markdown.js`: turns answers into safe formatted text (never HTML)
 - `src/ui/`: the Music card and the Ask Theo window

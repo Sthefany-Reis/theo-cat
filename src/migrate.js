@@ -1,13 +1,12 @@
 'use strict';
 // The app used to be called "Tabby", so its data lived in %APPDATA%\Tabby. Now it's "Theo"
 // (%APPDATA%\Theo). On the first start as Theo, copy over what matters so nothing is lost:
-// settings, saved data, recent questions, added coats, and the Claude sign-in for Theo's window
-// (that needs "Local State" too, which holds the key Windows uses to protect the cookies).
+// settings, saved data, recent questions and added coats.
 // The old folder is left as it is.
 const fs = require('fs');
 const path = require('path');
 
-const KEEP = ['settings.json', 'data.json', 'ask-recent.json', 'coats', 'Local State', path.join('Partitions', 'claude')];
+const KEEP = ['settings.json', 'data.json', 'ask-recent.json', 'coats'];
 
 // Older coat names: the two built-in pictures were renamed with the app.
 const COAT_RENAMES = { 'Classic-Tabby.json': 'Classic-Theo.json', 'Tabby-Clear.json': 'Theo-Clear.json' };
