@@ -632,7 +632,7 @@ const handlers = {
     }
     if (q && keys.hasKey) { recent = remember(recent, q); saveRecent(); cat.noteUse(); chatDraft = ''; }
     const r = await talk.send(q);
-    if (r.ok || r.kept) usage.answered(Date.now());          // a question Google answered (even if stopped)
+    if ((r.ok && !r.notAsked) || r.kept) usage.answered(Date.now());   // a question Google answered (even if stopped)
     else if (r.code === 'rate' && r.daily) usage.hitLimit(Date.now());   // only a real daily limit (every free model tried)
     return Object.assign({ recent, usage: usage.view(Date.now()) }, r);
   },

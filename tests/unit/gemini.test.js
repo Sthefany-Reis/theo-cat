@@ -315,3 +315,11 @@ test('weather without a place, an unknown place, or Open-Meteo down: Gemini is t
   assert.strictEqual(mock.state.requests.at(-1).body.input, 'explain photosynthesis simply');
   await mock.close();
 });
+
+test('Stop while Theo is still checking the weather: nothing went to Google, so it isn’t counted', async () => {
+  let chat;
+  chat = new GeminiChat({ keys: { key: 'k', hasKey: true }, weather: {},
+    fetchImpl: (u, o) => new Promise((res, rej) => { if (!/open-meteo/.test(u)) throw new Error('Google was asked'); o.signal.addEventListener('abort', () => rej(new Error('aborted'))); setTimeout(() => chat.stop(), 20); }) });
+  const r = await chat.send('weather in Leeds tomorrow');
+  assert.deepStrictEqual(r, { ok: true, stopped: true, notAsked: true });
+});

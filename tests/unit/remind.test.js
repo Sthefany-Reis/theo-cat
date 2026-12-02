@@ -83,3 +83,22 @@ test('“when” reads naturally', () => {
   assert.match(whenText(at(15), NOW), /today$/);
   assert.match(whenText(at(9, 30, 1), NOW), /tomorrow$/);
 });
+
+test('weekdays, parts of the day, days and weeks, "and a half", a colon after the time, evening times', () => {
+  const now = new Date(2026, 11, 2, 16, 30).getTime();   // a Wednesday, 4:30pm
+  const at = q => { const r = parseReminder(q, now); assert.ok(r.ok, q + ': ' + r.message); const d = new Date(r.at); return [d.getDate(), d.getHours(), d.getMinutes(), r.text]; };
+  assert.deepStrictEqual(at('remind me on friday at 3 to call mum'), [4, 15, 0, 'Call mum'], 'Friday, not tomorrow; "on friday" not left in the text');
+  assert.deepStrictEqual(at('remind me friday to pay rent'), [4, 9, 0, 'Pay rent']);
+  assert.deepStrictEqual(at('remind me on wednesday to put the bins out'), [9, 9, 0, 'Put the bins out'], 'the same weekday means next week');
+  assert.deepStrictEqual(at('remind me tomorrow morning to run'), [3, 9, 0, 'Run']);
+  assert.deepStrictEqual(at('remind me tomorrow evening to call'), [3, 18, 0, 'Call']);
+  assert.deepStrictEqual(at('remind me this evening at 7 to cook'), [2, 19, 0, 'Cook']);
+  assert.deepStrictEqual(at('remind me in 2 days to pay rent'), [4, 16, 30, 'Pay rent']);
+  assert.deepStrictEqual(at('remind me next week to book the dentist'), [9, 9, 0, 'Book the dentist']);
+  assert.deepStrictEqual(at('remind me in an hour and a half to stop'), [2, 18, 0, 'Stop']);
+  assert.deepStrictEqual(at('remind me in 2 and a half hours to eat'), [2, 19, 0, 'Eat']);
+  assert.deepStrictEqual(at('Remind me at 3pm: submit the form'), [3, 15, 0, 'Submit the form']);
+  assert.deepStrictEqual(at('remind me at 10 to go to bed'), [2, 22, 0, 'Go to bed'], 'in the evening, "at 10" is 10pm tonight');
+  assert.deepStrictEqual(at('remind me at 7am to wake up'), [3, 7, 0, 'Wake up']);
+  assert.deepStrictEqual(at('remind me in 20 minutes to check the morning post'), [2, 16, 50, 'Check the morning post'], '"morning" in the text stays');
+});

@@ -172,6 +172,7 @@ class GeminiChat {
     try {
       // a weather question: fetch the forecast first, and send it to Gemini with the question
       let input = q, gotWeather = false;
+      this.asked = false;          // has the question gone to Google yet? (Stop while checking the weather: no)
       if (this.weather && isWeatherQuestion(q)) {
         reply.weather = true; this.emit('update');
         const w = await lookupWeather(q, { fetchImpl: this.fetch, signal: ctrl.signal, savedPlace: this.weather.place,
@@ -189,6 +190,7 @@ class GeminiChat {
         const body = { model: this.model, input, stream: true, system_instruction: useSearch ? SYSTEM_SEARCH : SYSTEM };
         if (useSearch) body.tools = [{ type: 'google_search' }];
         if (this.lastId) body.previous_interaction_id = this.lastId;
+        this.asked = true;
         const r = await this.fetch(`${this.base}/v1beta/interactions?alt=sse`, {
           method: 'POST', headers: this.headers(this.keys.key), body: JSON.stringify(body), signal: ctrl.signal,
         });
@@ -288,6 +290,7 @@ class GeminiChat {
       return Object.assign({ ok: false, draft: q }, fail);
     } else { reply.status = 'error'; reply.error = fail.message; }
     this.emit('update'); this.emit('busy', false);
+    if (fail && fail.code === 'stopped' && !this.asked) return { ok: true, stopped: true, notAsked: true };
     return fail && fail.code !== 'stopped' ? Object.assign({ ok: false, kept: true }, fail) : { ok: true, stopped: !!fail };
   }
 }

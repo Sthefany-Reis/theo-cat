@@ -24,7 +24,11 @@ function timeOfDay(s) {
 
 const UNIT = { s: 1e3, sec: 1e3, secs: 1e3, second: 1e3, seconds: 1e3,
   m: 6e4, min: 6e4, mins: 6e4, minute: 6e4, minutes: 6e4,
-  h: 36e5, hr: 36e5, hrs: 36e5, hour: 36e5, hours: 36e5 };
+  h: 36e5, hr: 36e5, hrs: 36e5, hour: 36e5, hours: 36e5,
+  d: 864e5, day: 864e5, days: 864e5, week: 6048e5, weeks: 6048e5 };
+const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+// "tomorrow morning", "on Friday evening": the time to use when no time is given
+const PART = { morning: [9, 0], afternoon: [14, 0], evening: [18, 0], night: [20, 0] };
 const WORD_NUM = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, ten: 10, fifteen: 15, twenty: 20, thirty: 30, half: 0.5 };
 
 /**
@@ -36,11 +40,17 @@ function parseReminder(input, now = Date.now()) {
   let s = String(input || '').replace(/\s+/g, ' ').trim();
   s = s.replace(/^(please\s+)?(can you\s+|could you\s+)?(remind me|reminder|set a reminder|remind)\b[:,]?\s*/i, '');
   let at = null, m;
-  let tomorrow = false;
+  let days = 0;            // 1 = tomorrow, 2… = a weekday later on, 7 = next week
+  let part = null;         // morning / afternoon / evening, for when no time is given
   const cut = re => { s = s.replace(re, ' ').replace(/\s+/g, ' ').trim(); };
+  // "an hour and a half", "2 and a half hours", "1 hour and a half" -> 90 minutes, 2.5 hours, …
+  const num = n => (WORD_NUM[n.toLowerCase()] != null ? WORD_NUM[n.toLowerCase()] : Number(n));
+  s = s.replace(/\b(an?|one)\s+hour\s+and\s+a\s+half\b/i, '90 minutes')
+    .replace(/\b(\d+|one|two|three|four|five)\s+and\s+a\s+half\s+(hours?|minutes?|mins?)\b/i, (_, n, u) => `${num(n) + 0.5} ${u}`)
+    .replace(/\b(\d+|one|two|three|four|five)\s+(hours?|minutes?|mins?)\s+and\s+a\s+half\b/i, (_, n, u) => `${num(n) + 0.5} ${u}`);
 
   // "in 20 minutes", "in an hour", "in half an hour", "in 1.5 hours", "in 2h"
-  if ((m = s.match(/\bin\s+(half an hour|\d+(?:\.\d+)?|a|an|one|two|three|four|five|ten|fifteen|twenty|thirty)\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h)?\b/i))) {
+  if ((m = s.match(/\bin\s+(half an hour|\d+(?:\.\d+)?|a|an|one|two|three|four|five|ten|fifteen|twenty|thirty)\s*(seconds?|secs?|s|minutes?|mins?|m|hours?|hrs?|h|days?|d|weeks?)?\b/i))) {
     if (/half an hour/i.test(m[1])) at = now + 30 * 6e4;
     else {
       const n = WORD_NUM[m[1].toLowerCase()] != null ? WORD_NUM[m[1].toLowerCase()] : Number(m[1]);
@@ -50,18 +60,35 @@ function parseReminder(input, now = Date.now()) {
     if (at) cut(m[0]);
   }
   if (!at) {
-    if (/\btomorrow\b/i.test(s)) { tomorrow = true; cut(/\btomorrow\b/i); }
+    if (/\btomorrow\b/i.test(s)) { days = 1; cut(/\btomorrow\b/i); }
+    else if ((m = s.match(/\b(?:on\s+|next\s+|this\s+)?(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/i))) {
+      // "on Friday": the next Friday (a week today if it's Friday today)
+      const want = DAYS.indexOf(m[1].toLowerCase()), today = new Date(now).getDay();
+      days = ((want - today + 7) % 7) || 7;
+      cut(m[0]);
+    } else if (/\bnext week\b/i.test(s)) { days = 7; cut(/\bnext week\b/i); }
+    if ((m = s.match(/\b(?:in the\s+|this\s+)?(morning|afternoon|evening|night)\b/i)) && (days || /^this/i.test(m[0]))) {
+      part = PART[m[1].toLowerCase()]; cut(m[0]);
+    }
     if (/\btonight\b/i.test(s)) { cut(/\btonight\b/i); if (!/\bat\b/i.test(s)) s = 'at 8pm ' + s; }
-    if (/\bthis (morning|afternoon|evening)\b/i.test(s)) cut(/\bthis (morning|afternoon|evening)\b/i);
-    m = s.match(/\b(?:at|by|for)\s+(noon|midday|midnight|\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)?)(?=\s|$|[,.!?])/i)
-      || s.match(/(?:^|\s)(\d{1,2}[:.]\d{2}\s*(?:am|pm)?|\d{1,2}\s*(?:am|pm))(?=\s|$|[,.!?])/i);
-    const tod = m ? timeOfDay(m[1]) : (tomorrow ? [9, 0] : null);
+    m = s.match(/\b(?:at|by|for)\s+(noon|midday|midnight|\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)?)(?=\s|$|[,.!?:;])/i)
+      || s.match(/(?:^|\s)(\d{1,2}[:.]\d{2}\s*(?:am|pm)?|\d{1,2}\s*(?:am|pm))(?=\s|$|[,.!?:;])/i);
+    let tod = m ? timeOfDay(m[1]) : (part || (days ? [9, 0] : null));
+    const ampm = m && /[ap]\.?m/i.test(m[1]);
+    // "at 10 to go to bed" said in the evening: 10pm tonight, not 10am tomorrow
+    // (only once it's afternoon, and not for 24-hour times like "09:30")
+    if (m && tod && !days && !ampm && tod[0] >= 8 && tod[0] <= 11 && new Date(now).getHours() >= 12 && !/^0/.test(m[1].trim())) {
+      const am = new Date(now); am.setHours(tod[0], tod[1], 0, 0);
+      if (am.getTime() <= now && am.getTime() + 12 * 36e5 > now) tod = [tod[0] + 12, tod[1]];
+    }
+    // "this evening at 7", "tomorrow evening at 8": the evening's 7, not 7am
+    if (m && tod && part && part[0] >= 14 && tod[0] < 12 && !ampm) tod = [tod[0] + 12, tod[1]];
     if (m && !tod) return { ok: false, message: `I didn’t understand the time “${m[1]}”. Try “at 3pm” or “at 15:30”.` };
     if (tod) {
       if (m) cut(m[0]);
       const d = new Date(now);
       d.setHours(tod[0], tod[1], 0, 0);
-      if (tomorrow) d.setDate(d.getDate() + 1);
+      if (days) d.setDate(d.getDate() + days);
       else if (d.getTime() <= now) d.setDate(d.getDate() + 1);   // that time has passed today: tomorrow
       at = d.getTime();
     }

@@ -27,8 +27,10 @@ function renderInline(parent, parts) {
   for (const p of parts) {
     if (p.t === 'text') parent.append(p.v);
     else if (p.t === 'code') parent.append(el('code', 'inl', p.v));
-    else if (p.t === 'b') parent.append(el('strong', null, p.v));
-    else if (p.t === 'i') parent.append(el('em', null, p.v));
+    else if (p.t === 'b' || p.t === 'i' || p.t === 's') {
+      const tag = { b: 'strong', i: 'em', s: 's' }[p.t];
+      if (p.kids) { const n = el(tag); renderInline(n, p.kids); parent.append(n); } else parent.append(el(tag, null, p.v));
+    }
     else if (p.t === 'a') {
       const a = el('a', null, p.v);
       a.title = p.href;
@@ -65,7 +67,14 @@ function renderMarkdown(text) {
       const h = el('h' + Math.min(4, blk.level)); renderInline(h, blk.inl); wrap.append(h);
     } else if (blk.type === 'list') {
       const l = el(blk.ordered ? 'ol' : 'ul');
-      for (const it of blk.items) { const li = el('li'); renderInline(li, it); l.append(li); }
+      let lastLi = null, sub = null;
+      blk.items.forEach((it, k) => {
+        const li = el('li'); renderInline(li, it);
+        if (blk.depths && blk.depths[k] && lastLi) {          // a sub-point: a small list inside the point above
+          if (!sub) { sub = el('ul'); lastLi.append(sub); }
+          sub.append(li);
+        } else { l.append(li); lastLi = li; sub = null; }
+      });
       wrap.append(l);
     } else if (blk.type === 'quote') {
       const q = el('blockquote'); renderInline(q, blk.inl); wrap.append(q);
@@ -122,7 +131,7 @@ function renderEmpty() {
   const box = el('div', 'empty-state');
   box.dataset.t = 'empty';
   box.append(el('div', 'big', '🐱'), el('h2', null, 'What would you like to know?'),
-    el('div', null, 'Ask anything: explanations, writing help, code, ideas. Follow-up questions keep the conversation going.'));
+    el('div', null, 'Ask anything: explanations, writing help, code, ideas, or the weather (“will it rain tomorrow in Leeds?”). Follow-up questions keep the conversation going.'));
   if (recent.length) {
     const r = el('div', 'recent');
     r.dataset.t = 'recent';
